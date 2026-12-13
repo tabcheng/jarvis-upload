@@ -92,7 +92,7 @@ function boot(){
   api('/api/session', { method: 'POST' }).then(function(r){
     if (r.s === 200) {
       show('panel');
-      say('已登入此裝置 · v3');
+      say('已登入此裝置 · v4');
       takeShared();
     } else {
       localStorage.removeItem('jv_token');
