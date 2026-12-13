@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#0f172a">
 <title>Jarvis 上傳</title>
+<link rel="manifest" href="manifest.json">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <style>
@@ -26,7 +27,7 @@ input[type=password]{width:100%;padding:14px;border-radius:12px;border:1px solid
 </head>
 <body>
 <h1>Jarvis 上傳</h1>
-<div class="sub" id="sub">檔案直入私人 bucket · v2</div>
+<div class="sub" id="sub">檔案直入私人 bucket · v3</div>
 
 <div class="card hidden" id="pinbox">
   <div class="lbl">輸入 PIN</div>
@@ -39,7 +40,7 @@ input[type=password]{width:100%;padding:14px;border-radius:12px;border:1px solid
     <label class="row"><input type="checkbox" id="keepraw"> 保留原檔（唔壓縮圖片）</label>
     <button class="btn" id="pickBtn">選擇檔案（可多選）</button>
     <button class="btn alt" id="camBtn">即時影相</button>
-    <input id="gallery" type="file" multiple accept="image/*,application/pdf,text/*,.doc,.docx,.xls,.xlsx,.csv,.md,.json" style="display:none">
+    <input id="gallery" type="file" multiple accept="image/*,application/pdf,text/*,.txt,.md,.json,.csv,.doc,.docx,.xls,.xlsx" style="display:none">
     <input id="camera" type="file" accept="image/*" capture="environment" style="display:none">
   </div>
   <div class="card"><div id="log">待機</div></div>
@@ -51,14 +52,25 @@ var token = localStorage.getItem('jv_token') || '';
 var NL = String.fromCharCode(10);
 var running = false;
 
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(function(){});
+}
 if (window.pdfjsLib) {
   pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 }
 
 function el(id){ return document.getElementById(id); }
-function show(id){ el('pinbox').classList.add('hidden'); el('panel').classList.add('hidden'); if(id) el(id).classList.remove('hidden'); }
+function show(id){
+  el('pinbox').classList.add('hidden');
+  el('panel').classList.add('hidden');
+  if (id) el(id).classList.remove('hidden');
+}
 function say(t){ el('sub').textContent = t; }
-function log(t){ var d = el('log'); d.textContent = d.textContent === '待機' ? t : d.textContent + NL + t; d.scrollTop = d.scrollHeight; }
+function log(t){
+  var d = el('log');
+  d.textContent = d.textContent === '待機' ? t : d.textContent + NL + t;
+  d.scrollTop = d.scrollHeight;
+}
 
 function api(p, opts){
   opts = opts || {};
@@ -77,8 +89,16 @@ function api(p, opts){
 function boot(){
   if (!token) { show('pinbox'); return; }
   api('/api/session', { method: 'POST' }).then(function(r){
-    if (r.s === 200) { show('panel'); say('已登入此裝置 · v2'); }
-    else { localStorage.removeItem('jv_token'); token = ''; show('pinbox'); say('session 失效，請重新輸入 PIN'); }
+    if (r.s === 200) {
+      show('panel');
+      say('已登入此裝置 · v3');
+      takeShared();
+    } else {
+      localStorage.removeItem('jv_token');
+      token = '';
+      show('pinbox');
+      say('session 失效，請重新輸入 PIN');
+    }
   });
 }
 
@@ -89,8 +109,12 @@ function unlock(){
   api('/api/unlock', { method: 'POST', body: JSON.stringify({ pin: v }) }).then(function(r){
     el('unlockBtn').textContent = '解鎖';
     if (r.s === 200 && r.d.token) {
-      token = r.d.token; localStorage.setItem('jv_token', token);
-      el('pinval').value = ''; say('已解鎖'); show('panel');
+      token = r.d.token;
+      localStorage.setItem('jv_token', token);
+      el('pinval').value = '';
+      say('已解鎖');
+      show('panel');
+      takeShared();
     } else {
       say(r.d.error || ('PIN 錯誤 ' + r.s));
       el('pinval').value = '';
@@ -225,6 +249,36 @@ async function handleFiles(list){
   }
   log('完成：成功 ' + ok + '，失敗 ' + bad);
   running = false;
+}
+
+async function takeShared(){
+  try {
+    var db = await new Promise(function(res, rej){
+      var r = indexedDB.open('jarvis-shared', 1);
+      r.onupgradeneeded = function(){ try { r.result.createObjectStore('files', { autoIncrement: true }); } catch(e){} };
+      r.onsuccess = function(){ res(r.result); };
+      r.onerror = function(){ rej(r.error); };
+    });
+    var items = await new Promise(function(res, rej){
+      var tx = db.transaction('files', 'readonly');
+      var q = tx.objectStore('files').getAll();
+      q.onsuccess = function(){ res(q.result || []); };
+      q.onerror = function(){ rej(q.error); };
+    });
+    if (!items.length) return;
+    await new Promise(function(res){
+      var tx = db.transaction('files', 'readwrite');
+      tx.objectStore('files').clear();
+      tx.oncomplete = function(){ res(); };
+    });
+    var files = items.map(function(it){
+      return new File([it.blob], it.name || 'shared', { type: it.type || 'application/octet-stream' });
+    });
+    log('收到分享 ' + files.length + ' 個檔案');
+    handleFiles(files);
+  } catch (e) {
+    log('分享處理失敗：' + e.message);
+  }
 }
 
 el('unlockBtn').addEventListener('click', unlock);
