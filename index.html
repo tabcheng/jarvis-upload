@@ -18,6 +18,7 @@ h1{font-size:18px;margin:8px 0 4px}
 .card{background:#1e293b;border-radius:14px;padding:16px;margin-bottom:12px}
 .btn{display:block;width:100%;border:0;border-radius:12px;padding:16px;font-size:16px;font-weight:600;background:#38bdf8;color:#0f172a;margin-bottom:10px}
 .btn.alt{background:#334155;color:#e2e8f0}
+.btn.warn{background:#f59e0b;color:#0f172a}
 .btn:active{transform:scale(.99)}
 input[type=password]{width:100%;padding:14px;border-radius:12px;border:1px solid #334155;background:#0f172a;color:#e2e8f0;font-size:18px;letter-spacing:6px;text-align:center;margin-bottom:12px}
 .lbl{font-size:14px;color:#94a3b8;margin-bottom:10px}
@@ -28,7 +29,7 @@ input[type=password]{width:100%;padding:14px;border-radius:12px;border:1px solid
 </head>
 <body>
 <h1>Jarvis 上傳</h1>
-<div class="sub" id="sub">檔案直入私人 bucket · v5</div>
+<div class="sub" id="sub">檔案直入私人 bucket · v6</div>
 
 <div class="card hidden" id="pinbox">
   <div class="lbl">輸入 PIN</div>
@@ -41,7 +42,8 @@ input[type=password]{width:100%;padding:14px;border-radius:12px;border:1px solid
     <label class="row"><input type="checkbox" id="keepraw"> 保留原檔（唔壓縮圖片）</label>
     <button class="btn" id="pickBtn">選擇檔案（可多選）</button>
     <button class="btn alt" id="camBtn">即時影相</button>
-    <input id="gallery" type="file" multiple accept="image/*,application/pdf,text/*,.txt,.md,.json,.csv,.doc,.docx,.xls,.xlsx" style="display:none">
+    <button class="btn warn hidden" id="retryBtn">重試失敗的檔案</button>
+    <input id="gallery" type="file" multiple accept="image/*,application/pdf,text/*,.txt,.md,.json,.csv,.docx,.xls,.xlsx" style="display:none">
     <input id="camera" type="file" accept="image/*" capture="environment" style="display:none">
   </div>
   <div class="card"><div id="log">待機</div></div>
@@ -53,10 +55,9 @@ var MAXBYTES = 26214400;
 var token = localStorage.getItem('jv_token') || '';
 var NL = String.fromCharCode(10);
 var running = false;
+var failed = [];
 
-if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('sw.js').catch(function(){});
-}
+if ('serviceWorker' in navigator) { navigator.serviceWorker.register('sw.js').catch(function(){}); }
 if (window.pdfjsLib) {
   pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 }
@@ -91,16 +92,8 @@ function api(p, opts){
 function boot(){
   if (!token) { show('pinbox'); return; }
   api('/api/session', { method: 'POST' }).then(function(r){
-    if (r.s === 200) {
-      show('panel');
-      say('已登入此裝置 · v5');
-      takeShared();
-    } else {
-      localStorage.removeItem('jv_token');
-      token = '';
-      show('pinbox');
-      say('session 失效，請重新輸入 PIN');
-    }
+    if (r.s === 200) { show('panel'); say('已登入此裝置 · v6'); takeShared(); }
+    else { localStorage.removeItem('jv_token'); token = ''; show('pinbox'); say('session 失效，請重新輸入 PIN'); }
   });
 }
 
@@ -111,25 +104,16 @@ function unlock(){
   api('/api/unlock', { method: 'POST', body: JSON.stringify({ pin: v }) }).then(function(r){
     el('unlockBtn').textContent = '解鎖';
     if (r.s === 200 && r.d.token) {
-      token = r.d.token;
-      localStorage.setItem('jv_token', token);
-      el('pinval').value = '';
-      say('已解鎖');
-      show('panel');
-      takeShared();
-    } else {
-      say(r.d.error || ('PIN 錯誤 ' + r.s));
-      el('pinval').value = '';
-    }
+      token = r.d.token; localStorage.setItem('jv_token', token);
+      el('pinval').value = ''; say('已解鎖'); show('panel'); takeShared();
+    } else { say(r.d.error || ('PIN 錯誤 ' + r.s)); el('pinval').value = ''; }
   });
 }
 
 async function sha256Hex(blob){
   var buf = await blob.arrayBuffer();
   var d = await crypto.subtle.digest('SHA-256', buf);
-  return Array.prototype.map.call(new Uint8Array(d), function(x){
-    return x.toString(16).padStart(2, '0');
-  }).join('');
+  return Array.prototype.map.call(new Uint8Array(d), function(x){ return x.toString(16).padStart(2, '0'); }).join('');
 }
 
 function compress(f){
@@ -183,6 +167,29 @@ async function pdfText(f){
   return out.slice(0, 200000);
 }
 
+async function pdfPages(f, maxPages){
+  if (!window.pdfjsLib) return [];
+  var buf = await f.arrayBuffer();
+  var doc = await pdfjsLib.getDocument({ data: buf }).promise;
+  var n = Math.min(doc.numPages, maxPages);
+  var out = [];
+  for (var i = 1; i <= n; i++) {
+    var page = await doc.getPage(i);
+    var vp1 = page.getViewport({ scale: 1 });
+    var scale = Math.min(2, 1400 / vp1.width);
+    var vp = page.getViewport({ scale: scale });
+    var canvas = document.createElement('canvas');
+    canvas.width = Math.round(vp.width);
+    canvas.height = Math.round(vp.height);
+    await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+    var blob = await new Promise(function(r){ canvas.toBlob(r, 'image/jpeg', 0.75); });
+    if (!blob) continue;
+    var b64 = await toB64(blob);
+    if (b64.length <= 1100000) out.push({ mime: 'image/jpeg', data_base64: b64 });
+  }
+  return out;
+}
+
 async function sheetText(f){
   if (!window.XLSX) return null;
   var buf = await f.arrayBuffer();
@@ -207,23 +214,27 @@ async function extractText(f){
     if (f.type === 'application/pdf' || n.slice(-4) === '.pdf') return await pdfText(f);
     if (n.slice(-5) === '.docx') return await docxText(f);
     if (n.slice(-5) === '.xlsx' || n.slice(-4) === '.xls' || n.slice(-4) === '.csv' || (f.type && f.type.indexOf('sheet') >= 0)) return await sheetText(f);
-    if ((f.type && f.type.indexOf('text/') === 0) || n.slice(-4) === '.txt' || n.slice(-3) === '.md' || n.slice(-5) === '.json') {
-      return (await f.text()).slice(0, 200000);
-    }
+    if ((f.type && f.type.indexOf('text/') === 0) || n.slice(-4) === '.txt' || n.slice(-3) === '.md' || n.slice(-5) === '.json') return (await f.text()).slice(0, 200000);
   } catch (e) { return null; }
   return null;
 }
 
-function isHeic(f){
+function precheck(f){
   var n = (f.name || '').toLowerCase();
-  return f.type === 'image/heic' || f.type === 'image/heif' || n.slice(-5) === '.heic' || n.slice(-5) === '.heif';
+  if (f.type === 'image/heic' || f.type === 'image/heif' || n.slice(-5) === '.heic' || n.slice(-5) === '.heif')
+    return 'HEIC 未支援（分析會失敗）。請關閉相機「高效模式」或先轉 JPEG';
+  if (n.slice(-4) === '.doc')
+    return '舊 .doc 不支援。請另存為 .docx 或匯出 PDF 再上傳';
+  if (f.size > MAXBYTES) return '檔案超過 25MB';
+  return null;
 }
 
 async function uploadOne(f, keep){
-  if (isHeic(f)) throw new Error('HEIC 未支援（分析會失敗）。請於相簿設定關閉「高效模式」或先轉 JPEG');
-  if (f.size > MAXBYTES) throw new Error('檔案超過 25MB');
+  var bad = precheck(f);
+  if (bad) throw new Error(bad);
 
   var isImage = f.type && f.type.indexOf('image/') === 0;
+  var isPdf = f.type === 'application/pdf' || (f.name || '').toLowerCase().slice(-4) === '.pdf';
   var blob = (keep || !isImage) ? f : await compress(f);
   var nm = blob.name || f.name;
   var mime = blob.type || 'application/octet-stream';
@@ -235,7 +246,13 @@ async function uploadOne(f, keep){
   if (sig.d.duplicate_of) log('   偵測到重複檔案，將沿用原分析');
 
   var text = isImage ? null : await extractText(f);
-  if (text) log('   已抽文字 ' + text.length + ' 字');
+  var pages = null;
+  if (isPdf && (!text || text.trim().length < 40)) {
+    log('   PDF 無文字層，轉頁面圖分析');
+    pages = await pdfPages(f, 2);
+  } else if (text) {
+    log('   已抽文字 ' + text.length + ' 字');
+  }
 
   var done = false;
   try {
@@ -246,38 +263,59 @@ async function uploadOne(f, keep){
     if (blob.size > 1400000) throw new Error('直上失敗（' + e.message + '）且檔案過大無法走 proxy');
   }
 
+  var payload = { id: sig.d.id, text: text, sha256: hash };
+  if (pages && pages.length) payload.pages = pages;
+
   if (done) {
-    await api('/api/complete', { method: 'POST', body: JSON.stringify({ id: sig.d.id, text: text, sha256: hash }) });
+    var cr = await api('/api/complete', { method: 'POST', body: JSON.stringify(payload) });
+    if (cr.s !== 200) throw new Error('完成登記失敗 ' + (cr.d.error || cr.s));
+    if (cr.d && cr.d.analysed === false) log('   ⚠ 頁面分析未成功：' + (cr.d.error || '未知'));
   } else {
     var b64 = await toB64(blob);
     var r = await api('/api/upload', { method: 'POST', body: JSON.stringify({ filename: nm, mime: mime, data_base64: b64, text: text, sha256: hash }) });
     if (r.s !== 200) throw new Error('proxy 失敗 ' + (r.d.error || r.s));
   }
 
-  return { size: blob.size, via: done ? 'direct' : 'proxy', chars: text ? text.length : 0 };
+  return { size: blob.size, via: done ? 'direct' : 'proxy', chars: text ? text.length : 0, pages: pages ? pages.length : 0 };
 }
 
 async function handleFiles(list){
   if (running) { log('仍然處理中，請等'); return; }
   running = true;
   var keep = el('keepraw').checked;
-  var arr = Array.prototype.slice.call(list);
-  log('開始 ' + arr.length + ' 個');
-  var ok = 0, bad = 0;
-  for (var i = 0; i < arr.length; i++) {
-    var f = arr[i];
-    log('… ' + f.name);
-    try {
-      var r = await uploadOne(f, keep);
-      ok++;
-      log('✓ ' + f.name + ' ' + Math.round(r.size / 1024) + 'KB (' + r.via + ')' + (r.chars ? ' 文字 ' + r.chars : ''));
-    } catch (e) {
-      bad++;
-      log('✗ ' + f.name + '：' + e.message);
+  var queue = Array.prototype.slice.call(list);
+  var total = queue.length, ok = 0, bad = 0, idx = 0;
+  log('開始 ' + total + ' 個（同時 2 個）');
+
+  async function worker(){
+    while (idx < queue.length) {
+      var f = queue[idx++];
+      log('… ' + f.name);
+      try {
+        var r = await uploadOne(f, keep);
+        ok++;
+        log('✓ ' + f.name + ' ' + Math.round(r.size / 1024) + 'KB (' + r.via + ')' +
+            (r.chars ? ' 文字 ' + r.chars : '') + (r.pages ? ' 頁面圖 ' + r.pages : ''));
+      } catch (e) {
+        bad++;
+        failed.push(f);
+        log('✗ ' + f.name + '：' + e.message);
+      }
     }
   }
+
+  await Promise.all([worker(), worker()]);
   log('完成：成功 ' + ok + '，失敗 ' + bad);
+  el('retryBtn').classList.toggle('hidden', failed.length === 0);
   running = false;
+}
+
+function retry(){
+  if (!failed.length) return;
+  var list = failed.slice();
+  failed = [];
+  el('retryBtn').classList.add('hidden');
+  handleFiles(list);
 }
 
 async function takeShared(){
@@ -305,14 +343,13 @@ async function takeShared(){
     });
     log('收到分享 ' + files.length + ' 個檔案');
     handleFiles(files);
-  } catch (e) {
-    log('分享處理失敗：' + e.message);
-  }
+  } catch (e) { log('分享處理失敗：' + e.message); }
 }
 
 el('unlockBtn').addEventListener('click', unlock);
 el('pickBtn').addEventListener('click', function(){ el('gallery').click(); });
 el('camBtn').addEventListener('click', function(){ el('camera').click(); });
+el('retryBtn').addEventListener('click', retry);
 el('gallery').addEventListener('change', function(e){ if (e.target.files.length) handleFiles(e.target.files); e.target.value = ''; });
 el('camera').addEventListener('change', function(e){ if (e.target.files.length) handleFiles(e.target.files); e.target.value = ''; });
 
