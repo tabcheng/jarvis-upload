@@ -1,0 +1,27 @@
+{
+  "name": "Jarvis 上傳",
+  "short_name": "Jarvis",
+  "start_url": "/jarvis-upload/",
+  "scope": "/jarvis-upload/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "lang": "zh-Hant",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "share_target": {
+    "action": "/jarvis-upload/shared",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url",
+      "files": [
+        { "name": "media", "accept": ["image/*", "application/pdf", "text/*"] }
+      ]
+    }
+  }
+}
