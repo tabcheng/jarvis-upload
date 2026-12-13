@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0f172a">
+<title>Jarvis 上傳</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;padding:16px 16px 48px;background:#0f172a;color:#e2e8f0;font:16px/1.5 -apple-system,"Noto Sans TC",system-ui,sans-serif}
+h1{font-size:18px;margin:8px 0 4px}
+.sub{color:#94a3b8;font-size:13px;margin-bottom:16px}
+.card{background:#1e293b;border-radius:14px;padding:16px;margin-bottom:12px}
+.btn{display:block;width:100%;border:0;border-radius:12px;padding:16px;font-size:16px;font-weight:600;background:#38bdf8;color:#0f172a;margin-bottom:10px}
+.btn.alt{background:#334155;color:#e2e8f0}
+.btn:active{transform:scale(.99)}
+input[type=password]{width:100%;padding:14px;border-radius:12px;border:1px solid #334155;background:#0f172a;color:#e2e8f0;font-size:18px;letter-spacing:6px;text-align:center;margin-bottom:12px}
+.lbl{font-size:14px;color:#94a3b8;margin-bottom:10px}
+.row{display:flex;align-items:center;gap:8px;font-size:14px;color:#94a3b8;margin-bottom:12px}
+#log{white-space:pre-wrap;font:13px/1.6 ui-monospace,monospace;color:#94a3b8;max-height:40vh;overflow:auto}
+a{color:#7dd3fc}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<h1>Jarvis 上傳</h1>
+<div class="sub" id="sub">檔案直入私人 bucket</div>
+
+<div class="card hidden" id="pinbox">
+  <div class="lbl">輸入 PIN</div>
+  <input id="pinval" type="password" inputmode="numeric" autocomplete="off" placeholder="••••••">
+  <button class="btn" id="unlockBtn">解鎖</button>
+</div>
+
+<div id="panel" class="hidden">
+  <div class="card">
+    <label class="row"><input type="checkbox" id="keepraw"> 保留原檔（唔壓縮）</label>
+    <button class="btn" id="pickBtn">選擇檔案（可多選）</button>
+    <button class="btn alt" id="camBtn">即時影相</button>
+    <input id="gallery" type="file" multiple accept="image/*,application/pdf,text/plain,text/csv,.doc,.docx,.xls,.xlsx" style="display:none">
+    <input id="camera" type="file" accept="image/*" capture="environment" style="display:none">
+  </div>
+  <div class="card"><div id="log">待機</div></div>
+</div>
+
+<script>
+var API = 'https://seyjvjwbefhdkbxhpqsm.supabase.co/functions/v1/uplink';
+var token = localStorage.getItem('jv_token') || '';
+var NL = String.fromCharCode(10);
+var running = false;
+
+function el(id){ return document.getElementById(id); }
+function show(id){ el('pinbox').classList.add('hidden'); el('panel').classList.add('hidden'); if(id) el(id).classList.remove('hidden'); }
+function say(t){ el('sub').textContent = t; }
+function log(t){ var d = el('log'); d.textContent = d.textContent === '待機' ? t : d.textContent + NL + t; d.scrollTop = d.scrollHeight; }
+
+function api(p, opts){
+  opts = opts || {};
+  var h = Object.assign({ 'content-type': 'application/json' }, opts.headers || {});
+  if (token) h['authorization'] = 'Bearer ' + token;
+  opts.headers = h;
+  return fetch(API + p, opts).then(function(r){
+    return r.text().then(function(txt){
+      var d = {};
+      try { d = JSON.parse(txt); } catch (e) { d = { error: 'non-json' }; }
+      return { s: r.status, d: d };
+    });
+  }).catch(function(e){ return { s: 0, d: { error: String(e) } }; });
+}
+
+function boot(){
+  if (!token) { show('pinbox'); return; }
+  api('/api/session', { method: 'POST' }).then(function(r){
+    if (r.s === 200) { show('panel'); say('已登入此裝置'); }
+    else { localStorage.removeItem('jv_token'); token = ''; show('pinbox'); say('session 失效，請重新輸入 PIN'); }
+  });
+}
+
+function unlock(){
+  var v = el('pinval').value.trim();
+  if (v.length < 4) { say('PIN 太短'); return; }
+  el('unlockBtn').textContent = '驗證中…';
+  api('/api/unlock', { method: 'POST', body: JSON.stringify({ pin: v }) }).then(function(r){
+    el('unlockBtn').textContent = '解鎖';
+    if (r.s === 200 && r.d.token) {
+      token = r.d.token;
+      localStorage.setItem('jv_token', token);
+      el('pinval').value = '';
+      say('已解鎖');
+      show('panel');
+    } else {
+      say(r.d.error || ('PIN 錯誤 ' + r.s));
+      el('pinval').value = '';
+    }
+  });
+}
+
+function compress(f){
+  return new Promise(function(res){
+    if (!f.type || f.type.indexOf('image/') !== 0) return res(f);
+    if (f.type === 'image/gif' || f.type === 'image/svg+xml') return res(f);
+    var url = URL.createObjectURL(f);
+    var img = new Image();
+    img.onload = function(){
+      try {
+        var max = 2048, w = img.naturalWidth, h = img.naturalHeight;
+        var sc = Math.min(1, max / Math.max(w, h));
+        w = Math.round(w * sc); h = Math.round(h * sc);
+        var c = document.createElement('canvas');
+        c.width = w; c.height = h;
+        c.getContext('2d').drawImage(img, 0, 0, w, h);
+        c.toBlob(function(b){
+          URL.revokeObjectURL(url);
+          if (!b) return res(f);
+          var nm = f.name, d = nm.lastIndexOf('.');
+          if (d > 0) nm = nm.slice(0, d);
+          res(new File([b], nm + '.jpg', { type: 'image/jpeg' }));
+        }, 'image/jpeg', 0.82);
+      } catch (e) { URL.revokeObjectURL(url); res(f); }
+    };
+    img.onerror = function(){ URL.revokeObjectURL(url); res(f); };
+    img.src = url;
+  });
+}
+
+function toB64(blob){
+  return new Promise(function(res, rej){
+    var fr = new FileReader();
+    fr.onload = function(){ res(String(fr.result).split(',')[1]); };
+    fr.onerror = function(){ rej(new Error('讀檔失敗')); };
+    fr.readAsDataURL(blob);
+  });
+}
+
+async function uploadOne(f, keep){
+  var blob = keep ? f : await compress(f);
+  var nm = blob.name || f.name;
+  var mime = blob.type || 'application/octet-stream';
+  var sig = await api('/api/sign', { method: 'POST', body: JSON.stringify({ filename: nm, mime: mime, size: blob.size }) });
+  if (sig.s !== 200) throw new Error('簽名失敗 ' + (sig.d.error || sig.s));
+  try {
+    var pr = await fetch(sig.d.uploadUrl, { method: 'PUT', headers: { 'content-type': mime }, body: blob });
+    if (!pr.ok) throw new Error('HTTP ' + pr.status);
+    var done = await api('/api/complete', { method: 'POST', body: JSON.stringify({ id: sig.d.id }) });
+    return { size: blob.size, url: done.d.url || null, via: 'direct' };
+  } catch (e) {
+    if (blob.size > 1400000) throw new Error('直上失敗（' + e.message + '）且檔案過大無法走 proxy');
+    var b64 = await toB64(blob);
+    var r = await api('/api/upload', { method: 'POST', body: JSON.stringify({ filename: nm, mime: mime, data_base64: b64 }) });
+    if (r.s !== 200) throw new Error('proxy 失敗 ' + (r.d.error || r.s));
+    return { size: blob.size, url: r.d.url || null, via: 'proxy' };
+  }
+}
+
+async function handleFiles(list){
+  if (running) { log('仍然處理中，請等'); return; }
+  running = true;
+  var keep = el('keepraw').checked;
+  var arr = Array.prototype.slice.call(list);
+  log('開始 ' + arr.length + ' 個');
+  var ok = 0, bad = 0;
+  for (var i = 0; i < arr.length; i++) {
+    var f = arr[i];
+    log('… ' + f.name);
+    try {
+      var r = await uploadOne(f, keep);
+      ok++;
+      log('✓ ' + f.name + ' ' + Math.round(r.size / 1024) + 'KB (' + r.via + ')');
+      if (r.url) log('   ' + r.url);
+    } catch (e) {
+      bad++;
+      log('✗ ' + f.name + '：' + e.message);
+    }
+  }
+  log('完成：成功 ' + ok + '，失敗 ' + bad);
+  running = false;
+}
+
+el('unlockBtn').addEventListener('click', unlock);
+el('pickBtn').addEventListener('click', function(){ el('gallery').click(); });
+el('camBtn').addEventListener('click', function(){ el('camera').click(); });
+el('gallery').addEventListener('change', function(e){ if (e.target.files.length) handleFiles(e.target.files); e.target.value = ''; });
+el('camera').addEventListener('change', function(e){ if (e.target.files.length) handleFiles(e.target.files); e.target.value = ''; });
+
+boot();
+</script>
+</body>
+</html>
