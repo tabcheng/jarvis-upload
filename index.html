@@ -28,7 +28,7 @@ input[type=password]{width:100%;padding:14px;border-radius:12px;border:1px solid
 </head>
 <body>
 <h1>Jarvis 上傳</h1>
-<div class="sub" id="sub">檔案直入私人 bucket · v4</div>
+<div class="sub" id="sub">檔案直入私人 bucket · v5</div>
 
 <div class="card hidden" id="pinbox">
   <div class="lbl">輸入 PIN</div>
@@ -49,6 +49,7 @@ input[type=password]{width:100%;padding:14px;border-radius:12px;border:1px solid
 
 <script>
 var API = 'https://seyjvjwbefhdkbxhpqsm.supabase.co/functions/v1/uplink';
+var MAXBYTES = 26214400;
 var token = localStorage.getItem('jv_token') || '';
 var NL = String.fromCharCode(10);
 var running = false;
@@ -92,7 +93,7 @@ function boot(){
   api('/api/session', { method: 'POST' }).then(function(r){
     if (r.s === 200) {
       show('panel');
-      say('已登入此裝置 · v4');
+      say('已登入此裝置 · v5');
       takeShared();
     } else {
       localStorage.removeItem('jv_token');
@@ -121,6 +122,14 @@ function unlock(){
       el('pinval').value = '';
     }
   });
+}
+
+async function sha256Hex(blob){
+  var buf = await blob.arrayBuffer();
+  var d = await crypto.subtle.digest('SHA-256', buf);
+  return Array.prototype.map.call(new Uint8Array(d), function(x){
+    return x.toString(16).padStart(2, '0');
+  }).join('');
 }
 
 function compress(f){
@@ -205,14 +214,25 @@ async function extractText(f){
   return null;
 }
 
+function isHeic(f){
+  var n = (f.name || '').toLowerCase();
+  return f.type === 'image/heic' || f.type === 'image/heif' || n.slice(-5) === '.heic' || n.slice(-5) === '.heif';
+}
+
 async function uploadOne(f, keep){
+  if (isHeic(f)) throw new Error('HEIC 未支援（分析會失敗）。請於相簿設定關閉「高效模式」或先轉 JPEG');
+  if (f.size > MAXBYTES) throw new Error('檔案超過 25MB');
+
   var isImage = f.type && f.type.indexOf('image/') === 0;
   var blob = (keep || !isImage) ? f : await compress(f);
   var nm = blob.name || f.name;
   var mime = blob.type || 'application/octet-stream';
 
-  var sig = await api('/api/sign', { method: 'POST', body: JSON.stringify({ filename: nm, mime: mime, size: blob.size }) });
+  var hash = await sha256Hex(blob);
+
+  var sig = await api('/api/sign', { method: 'POST', body: JSON.stringify({ filename: nm, mime: mime, size: blob.size, sha256: hash }) });
   if (sig.s !== 200) throw new Error('簽名失敗 ' + (sig.d.error || sig.s));
+  if (sig.d.duplicate_of) log('   偵測到重複檔案，將沿用原分析');
 
   var text = isImage ? null : await extractText(f);
   if (text) log('   已抽文字 ' + text.length + ' 字');
@@ -227,10 +247,10 @@ async function uploadOne(f, keep){
   }
 
   if (done) {
-    await api('/api/complete', { method: 'POST', body: JSON.stringify({ id: sig.d.id, text: text }) });
+    await api('/api/complete', { method: 'POST', body: JSON.stringify({ id: sig.d.id, text: text, sha256: hash }) });
   } else {
     var b64 = await toB64(blob);
-    var r = await api('/api/upload', { method: 'POST', body: JSON.stringify({ filename: nm, mime: mime, data_base64: b64, text: text }) });
+    var r = await api('/api/upload', { method: 'POST', body: JSON.stringify({ filename: nm, mime: mime, data_base64: b64, text: text, sha256: hash }) });
     if (r.s !== 200) throw new Error('proxy 失敗 ' + (r.d.error || r.s));
   }
 
