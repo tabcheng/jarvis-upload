@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#0f172a">
 <title>Jarvis 上傳</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <style>
 :root{color-scheme:dark}
 *{box-sizing:border-box}
@@ -19,13 +21,12 @@ input[type=password]{width:100%;padding:14px;border-radius:12px;border:1px solid
 .lbl{font-size:14px;color:#94a3b8;margin-bottom:10px}
 .row{display:flex;align-items:center;gap:8px;font-size:14px;color:#94a3b8;margin-bottom:12px}
 #log{white-space:pre-wrap;font:13px/1.6 ui-monospace,monospace;color:#94a3b8;max-height:40vh;overflow:auto}
-a{color:#7dd3fc}
 .hidden{display:none}
 </style>
 </head>
 <body>
 <h1>Jarvis 上傳</h1>
-<div class="sub" id="sub">檔案直入私人 bucket</div>
+<div class="sub" id="sub">檔案直入私人 bucket · v2</div>
 
 <div class="card hidden" id="pinbox">
   <div class="lbl">輸入 PIN</div>
@@ -35,10 +36,10 @@ a{color:#7dd3fc}
 
 <div id="panel" class="hidden">
   <div class="card">
-    <label class="row"><input type="checkbox" id="keepraw"> 保留原檔（唔壓縮）</label>
+    <label class="row"><input type="checkbox" id="keepraw"> 保留原檔（唔壓縮圖片）</label>
     <button class="btn" id="pickBtn">選擇檔案（可多選）</button>
     <button class="btn alt" id="camBtn">即時影相</button>
-    <input id="gallery" type="file" multiple accept="image/*,application/pdf,text/plain,text/csv,.doc,.docx,.xls,.xlsx" style="display:none">
+    <input id="gallery" type="file" multiple accept="image/*,application/pdf,text/*,.doc,.docx,.xls,.xlsx,.csv,.md,.json" style="display:none">
     <input id="camera" type="file" accept="image/*" capture="environment" style="display:none">
   </div>
   <div class="card"><div id="log">待機</div></div>
@@ -49,6 +50,10 @@ var API = 'https://seyjvjwbefhdkbxhpqsm.supabase.co/functions/v1/uplink';
 var token = localStorage.getItem('jv_token') || '';
 var NL = String.fromCharCode(10);
 var running = false;
+
+if (window.pdfjsLib) {
+  pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+}
 
 function el(id){ return document.getElementById(id); }
 function show(id){ el('pinbox').classList.add('hidden'); el('panel').classList.add('hidden'); if(id) el(id).classList.remove('hidden'); }
@@ -72,7 +77,7 @@ function api(p, opts){
 function boot(){
   if (!token) { show('pinbox'); return; }
   api('/api/session', { method: 'POST' }).then(function(r){
-    if (r.s === 200) { show('panel'); say('已登入此裝置'); }
+    if (r.s === 200) { show('panel'); say('已登入此裝置 · v2'); }
     else { localStorage.removeItem('jv_token'); token = ''; show('pinbox'); say('session 失效，請重新輸入 PIN'); }
   });
 }
@@ -84,11 +89,8 @@ function unlock(){
   api('/api/unlock', { method: 'POST', body: JSON.stringify({ pin: v }) }).then(function(r){
     el('unlockBtn').textContent = '解鎖';
     if (r.s === 200 && r.d.token) {
-      token = r.d.token;
-      localStorage.setItem('jv_token', token);
-      el('pinval').value = '';
-      say('已解鎖');
-      show('panel');
+      token = r.d.token; localStorage.setItem('jv_token', token);
+      el('pinval').value = ''; say('已解鎖'); show('panel');
     } else {
       say(r.d.error || ('PIN 錯誤 ' + r.s));
       el('pinval').value = '';
@@ -133,24 +135,73 @@ function toB64(blob){
   });
 }
 
+async function pdfText(f){
+  if (!window.pdfjsLib) return null;
+  var buf = await f.arrayBuffer();
+  var doc = await pdfjsLib.getDocument({ data: buf }).promise;
+  var out = '', max = Math.min(doc.numPages, 30);
+  for (var i = 1; i <= max; i++) {
+    var page = await doc.getPage(i);
+    var tc = await page.getTextContent();
+    out += tc.items.map(function(it){ return it.str; }).join(' ') + NL;
+    if (out.length > 180000) break;
+  }
+  return out.slice(0, 200000);
+}
+
+async function sheetText(f){
+  if (!window.XLSX) return null;
+  var buf = await f.arrayBuffer();
+  var wb = XLSX.read(buf, { type: 'array' });
+  var out = '';
+  wb.SheetNames.slice(0, 5).forEach(function(nm){
+    out += '# Sheet: ' + nm + NL + XLSX.utils.sheet_to_csv(wb.Sheets[nm]) + NL;
+  });
+  return out.slice(0, 200000);
+}
+
+async function extractText(f){
+  var n = (f.name || '').toLowerCase();
+  try {
+    if (f.type === 'application/pdf' || n.slice(-4) === '.pdf') return await pdfText(f);
+    if (n.slice(-5) === '.xlsx' || n.slice(-4) === '.xls' || n.slice(-4) === '.csv' || (f.type && f.type.indexOf('sheet') >= 0)) return await sheetText(f);
+    if ((f.type && f.type.indexOf('text/') === 0) || n.slice(-4) === '.txt' || n.slice(-3) === '.md' || n.slice(-5) === '.json') {
+      return (await f.text()).slice(0, 200000);
+    }
+  } catch (e) { return null; }
+  return null;
+}
+
 async function uploadOne(f, keep){
-  var blob = keep ? f : await compress(f);
+  var isImage = f.type && f.type.indexOf('image/') === 0;
+  var blob = (keep || !isImage) ? f : await compress(f);
   var nm = blob.name || f.name;
   var mime = blob.type || 'application/octet-stream';
+
   var sig = await api('/api/sign', { method: 'POST', body: JSON.stringify({ filename: nm, mime: mime, size: blob.size }) });
   if (sig.s !== 200) throw new Error('簽名失敗 ' + (sig.d.error || sig.s));
+
+  var text = isImage ? null : await extractText(f);
+  if (text) log('   已抽文字 ' + text.length + ' 字');
+
+  var done = false;
   try {
     var pr = await fetch(sig.d.uploadUrl, { method: 'PUT', headers: { 'content-type': mime }, body: blob });
     if (!pr.ok) throw new Error('HTTP ' + pr.status);
-    var done = await api('/api/complete', { method: 'POST', body: JSON.stringify({ id: sig.d.id }) });
-    return { size: blob.size, url: done.d.url || null, via: 'direct' };
+    done = true;
   } catch (e) {
     if (blob.size > 1400000) throw new Error('直上失敗（' + e.message + '）且檔案過大無法走 proxy');
-    var b64 = await toB64(blob);
-    var r = await api('/api/upload', { method: 'POST', body: JSON.stringify({ filename: nm, mime: mime, data_base64: b64 }) });
-    if (r.s !== 200) throw new Error('proxy 失敗 ' + (r.d.error || r.s));
-    return { size: blob.size, url: r.d.url || null, via: 'proxy' };
   }
+
+  if (done) {
+    await api('/api/complete', { method: 'POST', body: JSON.stringify({ id: sig.d.id, text: text }) });
+  } else {
+    var b64 = await toB64(blob);
+    var r = await api('/api/upload', { method: 'POST', body: JSON.stringify({ filename: nm, mime: mime, data_base64: b64, text: text }) });
+    if (r.s !== 200) throw new Error('proxy 失敗 ' + (r.d.error || r.s));
+  }
+
+  return { size: blob.size, via: done ? 'direct' : 'proxy', chars: text ? text.length : 0 };
 }
 
 async function handleFiles(list){
@@ -166,8 +217,7 @@ async function handleFiles(list){
     try {
       var r = await uploadOne(f, keep);
       ok++;
-      log('✓ ' + f.name + ' ' + Math.round(r.size / 1024) + 'KB (' + r.via + ')');
-      if (r.url) log('   ' + r.url);
+      log('✓ ' + f.name + ' ' + Math.round(r.size / 1024) + 'KB (' + r.via + ')' + (r.chars ? ' 文字 ' + r.chars : ''));
     } catch (e) {
       bad++;
       log('✗ ' + f.name + '：' + e.message);
