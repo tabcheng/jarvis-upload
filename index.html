@@ -8,6 +8,7 @@
 <link rel="manifest" href="manifest.json">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
 <style>
 :root{color-scheme:dark}
 *{box-sizing:border-box}
@@ -27,7 +28,7 @@ input[type=password]{width:100%;padding:14px;border-radius:12px;border:1px solid
 </head>
 <body>
 <h1>Jarvis 上傳</h1>
-<div class="sub" id="sub">檔案直入私人 bucket · v3</div>
+<div class="sub" id="sub">檔案直入私人 bucket · v4</div>
 
 <div class="card hidden" id="pinbox">
   <div class="lbl">輸入 PIN</div>
@@ -184,10 +185,18 @@ async function sheetText(f){
   return out.slice(0, 200000);
 }
 
+async function docxText(f){
+  if (!window.mammoth) return null;
+  var buf = await f.arrayBuffer();
+  var r = await mammoth.extractRawText({ arrayBuffer: buf });
+  return (r.value || '').slice(0, 200000);
+}
+
 async function extractText(f){
   var n = (f.name || '').toLowerCase();
   try {
     if (f.type === 'application/pdf' || n.slice(-4) === '.pdf') return await pdfText(f);
+    if (n.slice(-5) === '.docx') return await docxText(f);
     if (n.slice(-5) === '.xlsx' || n.slice(-4) === '.xls' || n.slice(-4) === '.csv' || (f.type && f.type.indexOf('sheet') >= 0)) return await sheetText(f);
     if ((f.type && f.type.indexOf('text/') === 0) || n.slice(-4) === '.txt' || n.slice(-3) === '.md' || n.slice(-5) === '.json') {
       return (await f.text()).slice(0, 200000);
