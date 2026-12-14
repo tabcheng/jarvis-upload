@@ -68,18 +68,23 @@ function toB64(blob){
   });
 }
 
-async function pdfText(f){
+/* 逐頁抽取，並回報邊頁冇文字層 */
+async function pdfExtract(f, maxPages){
   if (!window.pdfjsLib) return null;
   var buf = await f.arrayBuffer();
   var doc = await pdfjsLib.getDocument({ data: buf }).promise;
-  var out = '', max = Math.min(doc.numPages, 30);
+  var total = doc.numPages;
+  var max = Math.min(total, maxPages || 30);
+  var parts = [], empty = [];
   for (var i = 1; i <= max; i++) {
     var page = await doc.getPage(i);
     var tc = await page.getTextContent();
-    out += tc.items.map(function(it){ return it.str; }).join(' ') + '\n';
-    if (out.length > 180000) break;
+    var t = tc.items.map(function(it){ return it.str; }).join(' ').trim();
+    if (t.length < 30) empty.push(i);
+    parts.push(t);
+    if (parts.join('').length > 180000) break;
   }
-  return out.slice(0, 200000);
+  return { total: total, text: parts.join('\n').slice(0, 200000), emptyPages: empty };
 }
 
 async function pdfToCanvases(f, maxPages){
@@ -91,6 +96,25 @@ async function pdfToCanvases(f, maxPages){
     var page = await doc.getPage(i);
     var vp1 = page.getViewport({ scale: 1 });
     var scale = Math.min(2.5, 1600 / vp1.width);
+    var vp = page.getViewport({ scale: scale });
+    var canvas = document.createElement('canvas');
+    canvas.width = Math.round(vp.width);
+    canvas.height = Math.round(vp.height);
+    await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+    out.push(canvas);
+  }
+  return out;
+}
+
+/* 只 render 指定頁（用於缺文字層嘅頁） */
+async function pdfPagesToCanvases(f, nums, maxWidth){
+  var buf = await f.arrayBuffer();
+  var doc = await pdfjsLib.getDocument({ data: buf }).promise;
+  var out = [];
+  for (var k = 0; k < nums.length; k++) {
+    var page = await doc.getPage(nums[k]);
+    var vp1 = page.getViewport({ scale: 1 });
+    var scale = Math.min(2.5, (maxWidth || 1600) / vp1.width);
     var vp = page.getViewport({ scale: scale });
     var canvas = document.createElement('canvas');
     canvas.width = Math.round(vp.width);
