@@ -6,6 +6,7 @@ var NL = String.fromCharCode(10);
 var running = false;
 var failed = [];
 var ocrWorker = null;
+var pollTimer = null;
 
 if ('serviceWorker' in navigator) { navigator.serviceWorker.register('sw.js').catch(function(){}); }
 if (window.pdfjsLib) {
@@ -17,6 +18,25 @@ function show(id){ el('pinbox').classList.add('hidden'); el('panel').classList.a
 function say(t){ el('sub').textContent = t; }
 function log(t){ var d = el('log'); d.textContent = d.textContent === '待機' ? t : d.textContent + NL + t; d.scrollTop = d.scrollHeight; }
 function esc(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+function ensureProg(){
+  if (el('progwrap')) return;
+  var d = document.createElement('div');
+  d.id = 'progwrap';
+  d.style.cssText = 'position:fixed;left:0;right:0;bottom:0;padding:10px 14px 14px;background:#0b1220;border-top:1px solid #334155;z-index:99;display:none';
+  d.innerHTML = '<div id="progtxt" style="font-size:12px;color:#cbd5e1;margin-bottom:6px">—</div>' +
+    '<div style="height:8px;background:#1e293b;border-radius:999px;overflow:hidden"><div id="progbar" style="height:8px;width:0%;background:#38bdf8;transition:width .2s"></div></div>';
+  document.body.appendChild(d);
+}
+function progShow(txt, pct){
+  ensureProg();
+  el('progwrap').style.display = 'block';
+  el('progtxt').textContent = txt;
+  var b = el('progbar');
+  if (pct == null) { b.style.width = '100%'; b.style.opacity = '0.45'; }
+  else { b.style.opacity = '1'; b.style.width = Math.max(0, Math.min(100, Math.round(pct))) + '%'; }
+}
+function progHide(){ var w = el('progwrap'); if (w) w.style.display = 'none'; }
 
 function cleanName(name){
   var n = String(name || 'file');
@@ -45,7 +65,7 @@ function api(p, opts){
 function boot(){
   if (!token) { show('pinbox'); return; }
   api('/api/session', { method: 'POST' }).then(function(r){
-    if (r.s === 200) { show('panel'); say('已登入此裝置 · v12'); loadList(); loadSessions(); takeShared(); }
+    if (r.s === 200) { show('panel'); say('已登入此裝置 · v13'); loadList(); loadSessions(); takeShared(); }
     else { localStorage.removeItem('jv_token'); token = ''; show('pinbox'); say('session 失效，請重新輸入 PIN'); }
   });
 }
@@ -73,32 +93,59 @@ function changePin(){
   });
 }
 
+function renderList(r){
+  if (r.s !== 200) { el('list').innerHTML = '<div class="meta">載入失敗：' + esc(r.d.error || r.s) + '</div>'; return; }
+  var st = r.d.stats || {};
+  el('stats').textContent = '本月 ' + (st.month_files || 0) + ' 個檔案 · 分析成本 US$' + Number(st.month_spend_usd || 0).toFixed(4) + ' / 上限 US$' + (st.monthly_cost_cap_usd || 5);
+  var files = r.d.files || [];
+  if (!files.length) { el('list').innerHTML = '<div class="meta">未有紀錄</div>'; return; }
+  el('list').innerHTML = files.map(function(f){
+    var bits = [];
+    if (f.doc_type) bits.push(f.doc_type);
+    if (f.merchant) bits.push(f.merchant);
+    if (f.amount) bits.push((f.currency || 'HK$') + ' ' + f.amount);
+    if (f.doc_date) bits.push(f.doc_date);
+    if (f.declared_type) bits.push(f.declared_type);
+    if (f.analysis_mode) bits.push(f.analysis_mode);
+    if (f.pages_total) bits.push('頁 ' + (f.pages_extracted == null ? '?' : f.pages_extracted) + '/' + f.pages_total);
+    if (f.status === 'pending' || f.status === 'uploaded') bits.push('分析中…');
+    var d = (f.created_at || '').slice(0, 16).replace('T', ' ');
+    var warn = (f.extract_warning ? '<div class="meta" style="color:#fbbf24">⚠ ' + esc(f.extract_warning) + '</div>' : '') +
+      (f.analysis_error ? '<div class="meta" style="color:#fca5a5">⚠ ' + esc(f.analysis_error) + '</div>' : '');
+    return '<div class="item"><div class="meta">' + esc(d) + ' · ' + esc(bits.join(' · ')) + '</div>' +
+      '<div class="sum">' + esc((f.ai_summary || '').slice(0, 110)) + '</div>' + warn +
+      '<div class="acts"><button class="open" onclick="openFile(\'' + f.id + '\')">開啟</button>' +
+      '<button class="del" onclick="delFile(\'' + f.id + '\')">刪除</button></div></div>';
+  }).join('');
+}
+
 function loadList(){
   var q = el('q').value.trim();
-  api('/api/list', { method: 'POST', body: JSON.stringify({ limit: 20, q: q }) }).then(function(r){
-    if (r.s !== 200) { el('list').innerHTML = '<div class="meta">載入失敗：' + esc(r.d.error || r.s) + '</div>'; return; }
-    var st = r.d.stats || {};
-    el('stats').textContent = '本月 ' + (st.month_files || 0) + ' 個檔案 · 分析成本 US$' + Number(st.month_spend_usd || 0).toFixed(4) + ' / 上限 US$' + (st.monthly_cost_cap_usd || 5);
-    var files = r.d.files || [];
-    if (!files.length) { el('list').innerHTML = '<div class="meta">未有紀錄</div>'; return; }
-    el('list').innerHTML = files.map(function(f){
-      var bits = [];
-      if (f.doc_type) bits.push(f.doc_type);
-      if (f.merchant) bits.push(f.merchant);
-      if (f.amount) bits.push((f.currency || 'HK$') + ' ' + f.amount);
-      if (f.doc_date) bits.push(f.doc_date);
-      if (f.declared_type) bits.push(f.declared_type);
-      if (f.analysis_mode) bits.push(f.analysis_mode);
-      if (f.pages_total) bits.push('頁 ' + (f.pages_extracted == null ? '?' : f.pages_extracted) + '/' + f.pages_total);
-      var d = (f.created_at || '').slice(0, 16).replace('T', ' ');
-      var warn = (f.extract_warning ? '<div class="meta" style="color:#fbbf24">⚠ ' + esc(f.extract_warning) + '</div>' : '') +
-        (f.analysis_error ? '<div class="meta" style="color:#fca5a5">⚠ ' + esc(f.analysis_error) + '</div>' : '');
-      return '<div class="item"><div class="meta">' + esc(d) + ' · ' + esc(bits.join(' · ')) + '</div>' +
-        '<div class="sum">' + esc((f.ai_summary || '').slice(0, 110)) + '</div>' + warn +
-        '<div class="acts"><button class="open" onclick="openFile(\'' + f.id + '\')">開啟</button>' +
-        '<button class="del" onclick="delFile(\'' + f.id + '\')">刪除</button></div></div>';
-    }).join('');
-  });
+  api('/api/list', { method: 'POST', body: JSON.stringify({ limit: 20, q: q }) }).then(renderList);
+}
+
+function stopWatch(){ if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
+
+function watchAI(){
+  stopWatch();
+  var tries = 0;
+  pollTimer = setInterval(function(){
+    tries++;
+    api('/api/list', { method: 'POST', body: JSON.stringify({ limit: 20, q: el('q').value.trim() }) }).then(function(r){
+      if (r.s !== 200) return;
+      renderList(r);
+      var files = r.d.files || [];
+      var pending = files.filter(function(f){ return (f.status === 'pending' || f.status === 'uploaded') && !f.analysis_error; });
+      if (pending.length && tries < 80) {
+        progShow('AI 分析中… 仲有 ' + pending.length + ' 個未完成（' + (pending[0].filename || '') + '）', null);
+        return;
+      }
+      stopWatch();
+      progHide();
+      if (pending.length === 0) log('✓ AI 分析完成');
+      loadList();
+    });
+  }, 3000);
 }
 
 function openFile(id){
@@ -207,21 +254,34 @@ function toB64(blob){
   });
 }
 
+function putWithProgress(url, blob, mime, onPct){
+  return new Promise(function(res, rej){
+    var x = new XMLHttpRequest();
+    x.open('PUT', url, true);
+    x.setRequestHeader('content-type', mime);
+    x.upload.onprogress = function(e){ if (e.lengthComputable && onPct) onPct(e.loaded / e.total); };
+    x.onload = function(){ res(x.status); };
+    x.onerror = function(){ rej(new Error('network')); };
+    x.ontimeout = function(){ rej(new Error('timeout')); };
+    x.send(blob);
+  });
+}
+
 async function pdfText(f){
   if (!window.pdfjsLib) return null;
   var buf = await f.arrayBuffer();
   var doc = await pdfjsLib.getDocument({ data: buf }).promise;
-  var out = '', max = Math.min(doc.numPages, 30), got = 0, empty = [];
+  var out = '', max = Math.min(doc.numPages, 30), got = 0, empty = [], errs = 0;
   for (var i = 1; i <= max; i++) {
     try {
       var page = await doc.getPage(i);
       var tc = await page.getTextContent();
       var s = tc.items.map(function(it){ return it.str || ''; }).join(' ');
       if (s.trim().length >= 20) { out += s + NL; got++; } else { empty.push(i); }
-    } catch (e) { empty.push(i); }
+    } catch (e) { errs++; empty.push(i); }
     if (out.length > 180000) break;
   }
-  return { text: out.slice(0, 200000), numPages: doc.numPages, pagesExtracted: got, emptyPages: empty };
+  return { text: out.slice(0, 200000), numPages: doc.numPages, pagesExtracted: got, emptyPages: empty, pageErrors: errs };
 }
 
 async function pdfToCanvases(f, maxPages){
@@ -248,6 +308,7 @@ async function ocrCanvases(canvases){
   var out = '';
   for (var i = 0; i < canvases.length; i++) {
     log('   OCR 第 ' + (i + 1) + ' 頁…');
+    progShow('OCR 第 ' + (i + 1) + '/' + canvases.length + ' 頁…', null);
     var r = await w.recognize(canvases[i]);
     out += ((r && r.data && r.data.text) || '') + NL;
     if (out.length > 150000) break;
@@ -326,6 +387,7 @@ async function uploadOne(f, keep){
   var nm = cleanName(blob.name || f.name);
   var mime = blob.type || 'application/octet-stream';
 
+  progShow('準備：' + nm, 0);
   var hash = await sha256Hex(blob);
   var sig = await api('/api/sign', { method: 'POST', body: JSON.stringify({ filename: nm, mime: mime, size: blob.size, sha256: hash, declared_type: cat }) });
   if (sig.s !== 200) throw new Error('簽名失敗 ' + (sig.d.error || sig.s));
@@ -334,22 +396,31 @@ async function uploadOne(f, keep){
   var text = null, pages = null, meta = null;
   if (cat !== 'sensitive') {
     if (isPdf) {
+      progShow('抽取 PDF 文字：' + nm, 0);
       var pt = await pdfText(f);
+      if (!pt || pt.pagesExtracted === 0) { log('   pdf.js 第一次抽唔到文字，重試…'); pt = await pdfText(f); }
       text = pt ? pt.text : null;
       if (pt) {
         meta = { pages_total: pt.numPages, pages_extracted: pt.pagesExtracted };
-        log('   抽出 ' + pt.pagesExtracted + '/' + pt.numPages + ' 頁' + (pt.pagesExtracted < pt.numPages ? ' ⚠ 有 ' + (pt.numPages - pt.pagesExtracted) + ' 頁未取到文字（頁 ' + pt.emptyPages.join(',') + '）' : ''));
+        log('   抽出 ' + pt.pagesExtracted + '/' + pt.numPages + ' 頁（出錯頁 ' + pt.pageErrors + '）' + (pt.pagesExtracted < pt.numPages ? ' ⚠ 未取到文字：頁 ' + pt.emptyPages.join(',') : ''));
       }
       if (!text || text.trim().length < OCR_MIN_CHARS) {
         log('   PDF 無足夠文字，先試本地 OCR');
         try {
           var canvases = await pdfToCanvases(f, 3);
           var ocr = await ocrCanvases(canvases);
-          if (ocr && ocr.trim().length >= OCR_MIN_CHARS) { text = ocr; meta = null; log('   OCR 成功，抽到 ' + ocr.length + ' 字（唔經 AI）'); }
-          else { log('   OCR 字數不足，改用頁面圖交 AI'); meta = null; pages = await canvasesToPages(canvases); }
+          if (ocr && ocr.trim().length >= OCR_MIN_CHARS) {
+            text = ocr;
+            if (pt) meta = { pages_total: pt.numPages, pages_extracted: canvases.length };
+            log('   OCR 成功，抽到 ' + ocr.length + ' 字（' + canvases.length + ' 頁，唔經 AI）');
+          } else {
+            log('   OCR 字數不足，改用頁面圖交 AI');
+            if (pt) meta = { pages_total: pt.numPages, pages_extracted: 0 };
+            pages = await canvasesToPages(canvases);
+          }
         } catch (e) {
           log('   OCR 失敗（' + e.message + '），改用頁面圖交 AI');
-          meta = null;
+          if (pt) meta = { pages_total: pt.numPages, pages_extracted: 0 };
           try { pages = await canvasesToPages(await pdfToCanvases(f, 3)); } catch (e2) {}
         }
       } else { log('   已抽文字 ' + text.length + ' 字（PDF 文字層）'); }
@@ -363,8 +434,8 @@ async function uploadOne(f, keep){
 
   var done = false;
   try {
-    var pr = await fetch(sig.d.uploadUrl, { method: 'PUT', headers: { 'content-type': mime }, body: blob });
-    if (!pr.ok) throw new Error('HTTP ' + pr.status);
+    var st = await putWithProgress(sig.d.uploadUrl, blob, mime, function(p){ progShow('上傳中：' + nm + ' ' + Math.round(p * 100) + '%', p * 100); });
+    if (st < 200 || st >= 300) throw new Error('HTTP ' + st);
     done = true;
   } catch (e) {
     if (blob.size > 1400000) throw new Error('直上失敗（' + e.message + '）且檔案過大');
@@ -375,6 +446,7 @@ async function uploadOne(f, keep){
   if (pages && pages.length) payload.pages = pages;
 
   if (done) {
+    progShow('登記完成，等 AI 分析：' + nm, null);
     var cr = await api('/api/complete', { method: 'POST', body: JSON.stringify(payload) });
     if (cr.s !== 200) throw new Error('完成登記失敗 ' + (cr.d.error || cr.s));
     if (cr.d && cr.d.analysed === false) log('   ⚠ 未分析：' + (cr.d.mode === 'sensitive' ? '敏感類別' : (cr.d.error || '未知')));
@@ -390,13 +462,16 @@ async function uploadOne(f, keep){
 async function handleFiles(list){
   if (running) { log('仍然處理中，請等'); return; }
   running = true;
+  stopWatch();
   var keep = el('keepraw').checked;
   var queue = Array.prototype.slice.call(list);
-  var ok = 0, bad = 0;
-  log('開始 ' + queue.length + ' 個（同時 2 個）');
+  var total = queue.length, pos = 0, ok = 0, bad = 0;
+  log('開始 ' + total + ' 個（同時 2 個）');
   async function worker(){
     while (queue.length) {
       var f = queue.shift();
+      pos++;
+      progShow('處理 ' + pos + '/' + total + '：' + f.name, (pos - 1) / total * 100);
       log('… ' + f.name);
       try {
         var r = await uploadOne(f, keep);
@@ -410,6 +485,7 @@ async function handleFiles(list){
   el('retryBtn').classList.toggle('hidden', failed.length === 0);
   running = false;
   loadList();
+  if (ok) watchAI(); else progHide();
 }
 
 function retry(){
