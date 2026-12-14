@@ -46,7 +46,7 @@ function refreshOcrState(){
 function boot(){
   if (!token) { show('pinbox'); return; }
   api('/api/session', { method: 'POST' }).then(function(r){
-    if (r.s === 200) { show('panel'); say('已登入此裝置 · v12'); loadList(); loadSessions(); refreshOcrState(); takeShared(); }
+    if (r.s === 200) { show('panel'); say('已登入此裝置 · v13'); loadList(); loadSessions(); refreshOcrState(); takeShared(); }
     else { localStorage.removeItem('jv_token'); token = ''; show('pinbox'); say('session 失效，請重新輸入 PIN'); }
   });
 }
@@ -187,18 +187,32 @@ async function uploadOne(f, keep){
   if (cat !== 'sensitive') {
     if (isPdf) {
       setProgress('讀取 PDF…', 15);
-      text = await pdfText(f);
+      var pi = await pdfExtract(f);
+      text = pi ? pi.text : '';
+      if (pi && pi.emptyPages.length) {
+        log('   ' + pi.emptyPages.length + ' / ' + pi.total + ' 頁冇文字層，OCR 補救');
+        try {
+          var cv2 = await pdfPagesToCanvases(f, pi.emptyPages.slice(0, 6));
+          var ocr2 = await ocrCanvases(cv2);
+          if (ocr2 && ocr2.trim().length >= 40) {
+            text = (text || '') + '\n' + ocr2;
+            log('   OCR 補回 ' + ocr2.trim().length + ' 字');
+          }
+        } catch (e) { log('   OCR 補救失敗：' + e.message); }
+      }
       if (!text || text.trim().length < OCR_MIN_CHARS) {
         try {
-          var canvases = await pdfToCanvases(f, 3);
+          var canvases = await pdfToCanvases(f, 6);
           var ocr = await ocrCanvases(canvases);
           if (ocr && ocr.trim().length >= OCR_MIN_CHARS) { text = ocr; log('   OCR 成功，抽到 ' + ocr.length + ' 字（唔經 AI）'); }
           else { log('   OCR 字數不足，改用頁面圖交 AI'); pages = await canvasesToPages(canvases); }
         } catch (e) {
           log('   OCR 失敗（' + e.message + '），改用頁面圖交 AI');
-          try { pages = await canvasesToPages(await pdfToCanvases(f, 3)); } catch (e2) {}
+          try { pages = await canvasesToPages(await pdfToCanvases(f, 6)); } catch (e2) {}
         }
-      } else { log('   已抽文字 ' + text.length + ' 字'); }
+      } else {
+        log('   已抽文字 ' + text.length + ' 字' + (pi ? '（共 ' + pi.total + ' 頁）' : ''));
+      }
     } else if (!isImage) {
       text = await extractText(f);
       if (text) log('   已抽文字 ' + text.length + ' 字');
