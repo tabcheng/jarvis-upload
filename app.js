@@ -65,7 +65,7 @@ function api(p, opts){
 function boot(){
   if (!token) { show('pinbox'); return; }
   api('/api/session', { method: 'POST' }).then(function(r){
-    if (r.s === 200) { show('panel'); say('已登入此裝置 · v13'); loadList(); loadSessions(); takeShared(); }
+    if (r.s === 200) { show('panel'); say('已登入此裝置 · v14'); loadList(); loadSessions(); takeShared(); }
     else { localStorage.removeItem('jv_token'); token = ''; show('pinbox'); say('session 失效，請重新輸入 PIN'); }
   });
 }
@@ -190,190 +190,6 @@ function revokeAll(){
   });
 }
 
-async function getOcrWorker(){
-  if (ocrWorker) return ocrWorker;
-  if (!window.Tesseract) throw new Error('OCR 庫未載入（請檢查網絡）');
-  el('ocrState').textContent = 'OCR：載入中…';
-  ocrWorker = await Tesseract.createWorker(['chi_tra', 'eng'], 1, {
-    workerPath: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js',
-    corePath: 'https://cdn.jsdelivr.net/npm/tesseract.js-core@5',
-    langPath: 'https://tessdata.projectnaptha.com/4.0.0',
-    logger: function(m){
-      if (m.status === 'loading language traineddata') el('ocrState').textContent = 'OCR：下載語言包 ' + Math.round((m.progress || 0) * 100) + '%';
-    }
-  });
-  el('ocrState').textContent = 'OCR：已就緒（已快取）';
-  return ocrWorker;
-}
-
-async function warmOcr(){
-  try { await getOcrWorker(); log('✓ OCR 語言包已快取'); }
-  catch (e) { el('ocrState').textContent = 'OCR：載入失敗'; log('OCR 載入失敗：' + e.message); }
-}
-
-async function sha256Hex(blob){
-  var buf = await blob.arrayBuffer();
-  var d = await crypto.subtle.digest('SHA-256', buf);
-  return Array.prototype.map.call(new Uint8Array(d), function(x){ return x.toString(16).padStart(2, '0'); }).join('');
-}
-
-function compress(f){
-  return new Promise(function(res){
-    if (!f.type || f.type.indexOf('image/') !== 0) return res(f);
-    if (f.type === 'image/gif' || f.type === 'image/svg+xml') return res(f);
-    var url = URL.createObjectURL(f);
-    var img = new Image();
-    img.onload = function(){
-      try {
-        var max = 2048, w = img.naturalWidth, h = img.naturalHeight;
-        var sc = Math.min(1, max / Math.max(w, h));
-        w = Math.round(w * sc); h = Math.round(h * sc);
-        var c = document.createElement('canvas');
-        c.width = w; c.height = h;
-        c.getContext('2d').drawImage(img, 0, 0, w, h);
-        c.toBlob(function(b){
-          URL.revokeObjectURL(url);
-          if (!b) return res(f);
-          var nm = f.name, d = nm.lastIndexOf('.');
-          if (d > 0) nm = nm.slice(0, d);
-          res(new File([b], nm + '.jpg', { type: 'image/jpeg' }));
-        }, 'image/jpeg', 0.82);
-      } catch (e) { URL.revokeObjectURL(url); res(f); }
-    };
-    img.onerror = function(){ URL.revokeObjectURL(url); res(f); };
-    img.src = url;
-  });
-}
-
-function toB64(blob){
-  return new Promise(function(res, rej){
-    var fr = new FileReader();
-    fr.onload = function(){ res(String(fr.result).split(',')[1]); };
-    fr.onerror = function(){ rej(new Error('讀檔失敗')); };
-    fr.readAsDataURL(blob);
-  });
-}
-
-function putWithProgress(url, blob, mime, onPct){
-  return new Promise(function(res, rej){
-    var x = new XMLHttpRequest();
-    x.open('PUT', url, true);
-    x.setRequestHeader('content-type', mime);
-    x.upload.onprogress = function(e){ if (e.lengthComputable && onPct) onPct(e.loaded / e.total); };
-    x.onload = function(){ res(x.status); };
-    x.onerror = function(){ rej(new Error('network')); };
-    x.ontimeout = function(){ rej(new Error('timeout')); };
-    x.send(blob);
-  });
-}
-
-async function pdfText(f){
-  if (!window.pdfjsLib) return null;
-  var buf = await f.arrayBuffer();
-  var doc = await pdfjsLib.getDocument({ data: buf }).promise;
-  var out = '', max = Math.min(doc.numPages, 30), got = 0, empty = [], errs = 0;
-  for (var i = 1; i <= max; i++) {
-    try {
-      var page = await doc.getPage(i);
-      var tc = await page.getTextContent();
-      var s = tc.items.map(function(it){ return it.str || ''; }).join(' ');
-      if (s.trim().length >= 20) { out += s + NL; got++; } else { empty.push(i); }
-    } catch (e) { errs++; empty.push(i); }
-    if (out.length > 180000) break;
-  }
-  return { text: out.slice(0, 200000), numPages: doc.numPages, pagesExtracted: got, emptyPages: empty, pageErrors: errs };
-}
-
-async function pdfToCanvases(f, maxPages){
-  var buf = await f.arrayBuffer();
-  var doc = await pdfjsLib.getDocument({ data: buf }).promise;
-  var n = Math.min(doc.numPages, maxPages);
-  var out = [];
-  for (var i = 1; i <= n; i++) {
-    var page = await doc.getPage(i);
-    var vp1 = page.getViewport({ scale: 1 });
-    var scale = Math.min(2.5, 1600 / vp1.width);
-    var vp = page.getViewport({ scale: scale });
-    var canvas = document.createElement('canvas');
-    canvas.width = Math.round(vp.width);
-    canvas.height = Math.round(vp.height);
-    await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
-    out.push(canvas);
-  }
-  return out;
-}
-
-async function ocrCanvases(canvases){
-  var w = await getOcrWorker();
-  var out = '';
-  for (var i = 0; i < canvases.length; i++) {
-    log('   OCR 第 ' + (i + 1) + ' 頁…');
-    progShow('OCR 第 ' + (i + 1) + '/' + canvases.length + ' 頁…', null);
-    var r = await w.recognize(canvases[i]);
-    out += ((r && r.data && r.data.text) || '') + NL;
-    if (out.length > 150000) break;
-  }
-  return out.slice(0, 200000);
-}
-
-async function canvasesToPages(canvases){
-  var out = [];
-  for (var i = 0; i < canvases.length; i++) {
-    var blob = await new Promise(function(r){ canvases[i].toBlob(r, 'image/jpeg', 0.75); });
-    if (!blob) continue;
-    var b64 = await toB64(blob);
-    if (b64.length <= 1100000) out.push({ mime: 'image/jpeg', data_base64: b64 });
-  }
-  return out;
-}
-
-async function sheetText(f){
-  if (!window.XLSX) return null;
-  var buf = await f.arrayBuffer();
-  var wb = XLSX.read(buf, { type: 'array' });
-  var out = '';
-  wb.SheetNames.slice(0, 5).forEach(function(nm){ out += '# Sheet: ' + nm + NL + XLSX.utils.sheet_to_csv(wb.Sheets[nm]) + NL; });
-  return out.slice(0, 200000);
-}
-
-async function docxText(f){
-  if (!window.mammoth) return null;
-  var buf = await f.arrayBuffer();
-  var r = await mammoth.extractRawText({ arrayBuffer: buf });
-  return (r.value || '').slice(0, 200000);
-}
-
-async function extractText(f){
-  var n = (f.name || '').toLowerCase();
-  try {
-    if (n.slice(-5) === '.docx') return await docxText(f);
-    if (n.slice(-5) === '.xlsx' || n.slice(-4) === '.xls' || n.slice(-4) === '.csv' || (f.type && f.type.indexOf('sheet') >= 0)) return await sheetText(f);
-    if ((f.type && f.type.indexOf('text/') === 0) || n.slice(-4) === '.txt' || n.slice(-3) === '.md' || n.slice(-5) === '.json') return (await f.text()).slice(0, 200000);
-  } catch (e) { return null; }
-  return null;
-}
-
-function isHeic(f){
-  var n = (f.name || '').toLowerCase();
-  return f.type === 'image/heic' || f.type === 'image/heif' || n.slice(-5) === '.heic' || n.slice(-5) === '.heif';
-}
-
-async function heicToJpeg(f){
-  if (!window.heic2any) throw new Error('HEIC 轉檔庫未載入');
-  log('   HEIC 轉 JPEG…');
-  var out = await heic2any({ blob: f, toType: 'image/jpeg', quality: 0.85 });
-  var b = Array.isArray(out) ? out[0] : out;
-  var nm = (f.name || 'photo').replace(/\.(heic|heif)$/i, '') + '.jpg';
-  return new File([b], nm, { type: 'image/jpeg' });
-}
-
-function precheck(f){
-  var n = (f.name || '').toLowerCase();
-  if (n.slice(-4) === '.doc') return '舊 .doc 不支援。請另存為 .docx 或匯出 PDF';
-  if (f.size > MAXBYTES) return '檔案超過 25MB';
-  return null;
-}
-
 async function uploadOne(f, keep){
   var bad = precheck(f);
   if (bad) throw new Error(bad);
@@ -399,31 +215,39 @@ async function uploadOne(f, keep){
       progShow('抽取 PDF 文字：' + nm, 0);
       var pt = await pdfText(f);
       if (!pt || pt.pagesExtracted === 0) { log('   pdf.js 第一次抽唔到文字，重試…'); pt = await pdfText(f); }
-      text = pt ? pt.text : null;
       if (pt) {
-        meta = { pages_total: pt.numPages, pages_extracted: pt.pagesExtracted };
-        log('   抽出 ' + pt.pagesExtracted + '/' + pt.numPages + ' 頁（出錯頁 ' + pt.pageErrors + '）' + (pt.pagesExtracted < pt.numPages ? ' ⚠ 未取到文字：頁 ' + pt.emptyPages.join(',') : ''));
+        var ptexts = pt.pageTexts.slice();
+        var miss = pt.emptyPages.slice(0, OCR_MAX_PAGES);
+        if (miss.length) {
+          log('   冇文字 ' + miss.length + ' 頁（頁 ' + miss.join(',') + '）→ 本地 OCR 補（上限 ' + OCR_MAX_PAGES + ' 頁）');
+          var omap = await ocrPages(f, miss);
+          for (var kk in omap) { if (omap[kk]) ptexts.push({ n: Number(kk), text: omap[kk] }); }
+        }
+        ptexts.sort(function(x, y){ return x.n - y.n; });
+        text = ptexts.map(function(p){ return p.text; }).join(NL + NL);
+        meta = { pages_total: pt.numPages, pages_extracted: ptexts.length };
+        log('   文字覆蓋 ' + ptexts.length + '/' + pt.numPages + ' 頁' + (ptexts.length < pt.numPages ? ' ⚠ 仍缺 ' + (pt.numPages - ptexts.length) + ' 頁' : ' ✓ 完整'));
       }
       if (!text || text.trim().length < OCR_MIN_CHARS) {
         log('   PDF 無足夠文字，先試本地 OCR');
         try {
-          var canvases = await pdfToCanvases(f, 3);
+          var canvases = await pdfToCanvases(f, Math.min(pt ? pt.numPages : 3, OCR_MAX_PAGES));
           var ocr = await ocrCanvases(canvases);
           if (ocr && ocr.trim().length >= OCR_MIN_CHARS) {
             text = ocr;
-            if (pt) meta = { pages_total: pt.numPages, pages_extracted: canvases.length };
-            log('   OCR 成功，抽到 ' + ocr.length + ' 字（' + canvases.length + ' 頁，唔經 AI）');
+            meta = { pages_total: pt ? pt.numPages : canvases.length, pages_extracted: canvases.length };
+            log('   OCR 成功，抽到 ' + ocr.length + ' 字（' + canvases.length + ' 頁）');
           } else {
             log('   OCR 字數不足，改用頁面圖交 AI');
-            if (pt) meta = { pages_total: pt.numPages, pages_extracted: 0 };
+            meta = { pages_total: pt ? pt.numPages : canvases.length, pages_extracted: 0 };
             pages = await canvasesToPages(canvases);
           }
         } catch (e) {
           log('   OCR 失敗（' + e.message + '），改用頁面圖交 AI');
-          if (pt) meta = { pages_total: pt.numPages, pages_extracted: 0 };
+          meta = pt ? { pages_total: pt.numPages, pages_extracted: 0 } : null;
           try { pages = await canvasesToPages(await pdfToCanvases(f, 3)); } catch (e2) {}
         }
-      } else { log('   已抽文字 ' + text.length + ' 字（PDF 文字層）'); }
+      } else if (pt) { log('   已抽文字 ' + text.length + ' 字'); }
     } else if (!isImage) {
       text = await extractText(f);
       if (text) log('   已抽文字 ' + text.length + ' 字');
