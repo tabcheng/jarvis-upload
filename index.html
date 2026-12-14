@@ -42,7 +42,7 @@ input[type=search]{width:100%;padding:12px;border-radius:10px;border:1px solid #
 </head>
 <body>
 <h1>Jarvis 上傳</h1>
-<div class="sub" id="sub">檔案直入私人 bucket · v8</div>
+<div class="sub" id="sub">檔案直入私人 bucket · v9</div>
 
 <div class="card hidden" id="pinbox">
   <div class="lbl">輸入 PIN</div>
@@ -73,6 +73,13 @@ input[type=search]{width:100%;padding:12px;border-radius:10px;border:1px solid #
     <div class="meta" id="ocrState">OCR：未載入</div>
     <div id="sessions" style="margin-top:10px"></div>
     <button class="btn sm" style="background:#7f1d1d;color:#fecaca;margin-top:8px" id="revokeAll">撤銷所有裝置</button>
+  </div>
+
+  <div class="card">
+    <h2>更改 PIN</h2>
+    <input id="oldPin" type="password" inputmode="numeric" autocomplete="off" placeholder="現時 PIN">
+    <input id="newPin" type="password" inputmode="numeric" autocomplete="off" placeholder="新 PIN（至少 8 位）">
+    <button class="btn sm" id="chgPin">更新 PIN（並撤銷其他裝置）</button>
   </div>
 
   <div class="card"><h2>日誌</h2><div id="log">待機</div></div>
@@ -127,7 +134,7 @@ function boot(){
   if (!token) { show('pinbox'); return; }
   api('/api/session', { method: 'POST' }).then(function(r){
     if (r.s === 200) {
-      show('panel'); say('已登入此裝置 · v8');
+      show('panel'); say('已登入此裝置 · v9');
       loadList(); loadSessions(); takeShared();
     } else {
       localStorage.removeItem('jv_token'); token = '';
@@ -147,6 +154,18 @@ function unlock(){
       el('pinval').value = ''; say('已解鎖');
       show('panel'); loadList(); loadSessions(); takeShared();
     } else { say(r.d.error || ('PIN 錯誤 ' + r.s)); el('pinval').value = ''; }
+  });
+}
+
+function changePin(){
+  var o = el('oldPin').value.trim(), n = el('newPin').value.trim();
+  if (n.length < 8) { log('新 PIN 至少 8 位'); return; }
+  api('/api/change-pin', { method: 'POST', body: JSON.stringify({ old_pin: o, new_pin: n }) }).then(function(r){
+    if (r.s === 200) {
+      log('✓ PIN 已更新，其他裝置已撤銷');
+      el('oldPin').value = ''; el('newPin').value = '';
+      loadSessions();
+    } else log('更新失敗：' + (r.d.error || r.s));
   });
 }
 
@@ -231,7 +250,7 @@ async function getOcrWorker(){
   if (!window.Tesseract) throw new Error('OCR 庫未載入（請檢查網絡）');
   el('ocrState').textContent = 'OCR：載入中…';
   ocrWorker = await Tesseract.createWorker(['chi_tra', 'eng'], 1, {
-    workerPath: 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/worker.min.js',
+    workerPath: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js',
     corePath: 'https://cdn.jsdelivr.net/npm/tesseract.js-core@5',
     langPath: 'https://tessdata.projectnaptha.com/4.0.0',
     logger: function(m){
@@ -462,55 +481,4 @@ async function uploadOne(f, keep){
   } else {
     var b64 = await toB64(blob);
     var r2 = await api('/api/upload', { method: 'POST', body: JSON.stringify({ filename: nm, mime: mime, data_base64: b64, text: text, sha256: hash }) });
-    if (r2.s !== 200) throw new Error('proxy 失敗 ' + (r2.d.error || r2.s));
-  }
-
-  return {
-    size: blob.size, via: done ? 'direct' : 'proxy',
-    chars: text ? text.length : 0, pages: pages ? pages.length : 0
-  };
-}
-
-async function handleFiles(list){
-  if (running) { log('仍然處理中，請等'); return; }
-  running = true;
-  var keep = el('keepraw').checked;
-  var queue = Array.prototype.slice.call(list);
-  var ok = 0, bad = 0;
-  log('開始 ' + queue.length + ' 個（同時 2 個；有 OCR 需求會逐個處理）');
-
-  async function worker(){
-    while (queue.length) {
-      var f = queue.shift();
-      log('… ' + f.name);
-      try {
-        var r = await uploadOne(f, keep);
-        ok++;
-        log('✓ ' + f.name + ' ' + Math.round(r.size / 1024) + 'KB (' + r.via + ')' +
-            (r.chars ? ' 文字 ' + r.chars : '') + (r.pages ? ' 頁面圖 ' + r.pages : ''));
-      } catch (e) {
-        bad++;
-        failed.push(f);
-        log('✗ ' + f.name + '：' + e.message);
-      }
-    }
-  }
-
-  await Promise.all([worker(), worker()]);
-  log('完成：成功 ' + ok + '，失敗 ' + bad);
-  el('retryBtn').classList.toggle('hidden', failed.length === 0);
-  running = false;
-  loadList();
-}
-
-function retry(){
-  if (!failed.length) return;
-  var list = failed.slice();
-  failed = [];
-  el('retryBtn').classList.add('hidden');
-  handleFiles(list);
-}
-
-async function takeShared(){
-  try {
-    var db = await ne
+    if (r2.s !== 200) throw new Erro
