@@ -14,6 +14,7 @@
 *{box-sizing:border-box}
 body{margin:0;padding:16px 16px 48px;background:#0f172a;color:#e2e8f0;font:16px/1.5 -apple-system,"Noto Sans TC",system-ui,sans-serif}
 h1{font-size:18px;margin:8px 0 4px}
+h2{font-size:15px;margin:0 0 10px;color:#cbd5e1}
 .sub{color:#94a3b8;font-size:13px;margin-bottom:16px}
 .card{background:#1e293b;border-radius:14px;padding:16px;margin-bottom:12px}
 .btn{display:block;width:100%;border:0;border-radius:12px;padding:16px;font-size:16px;font-weight:600;background:#38bdf8;color:#0f172a;margin-bottom:10px}
@@ -21,15 +22,24 @@ h1{font-size:18px;margin:8px 0 4px}
 .btn.warn{background:#f59e0b;color:#0f172a}
 .btn:active{transform:scale(.99)}
 input[type=password]{width:100%;padding:14px;border-radius:12px;border:1px solid #334155;background:#0f172a;color:#e2e8f0;font-size:18px;letter-spacing:6px;text-align:center;margin-bottom:12px}
+input[type=search]{width:100%;padding:12px;border-radius:10px;border:1px solid #334155;background:#0f172a;color:#e2e8f0;margin-bottom:10px}
 .lbl{font-size:14px;color:#94a3b8;margin-bottom:10px}
 .row{display:flex;align-items:center;gap:8px;font-size:14px;color:#94a3b8;margin-bottom:12px}
-#log{white-space:pre-wrap;font:13px/1.6 ui-monospace,monospace;color:#94a3b8;max-height:40vh;overflow:auto}
+#log{white-space:pre-wrap;font:13px/1.6 ui-monospace,monospace;color:#94a3b8;max-height:32vh;overflow:auto}
+.item{border-top:1px solid #334155;padding:10px 0}
+.item:first-child{border-top:0}
+.meta{font-size:12px;color:#94a3b8}
+.sum{font-size:13px;color:#cbd5e1;margin:4px 0 6px}
+.acts{display:flex;gap:8px}
+.acts button{flex:1;border:0;border-radius:8px;padding:8px;font-size:13px;background:#334155;color:#e2e8f0}
+.acts button.open{background:#0ea5e9;color:#082f49}
+.acts button.del{background:#7f1d1d;color:#fecaca}
 .hidden{display:none}
 </style>
 </head>
 <body>
-<h1>Jarvis 上傳🤖</h1>
-<div class="sub" id="sub">檔案直入私人 bucket · v6</div>
+<h1>Jarvis 上傳</h1>
+<div class="sub" id="sub">檔案直入私人 bucket · v7</div>
 
 <div class="card hidden" id="pinbox">
   <div class="lbl">輸入 PIN</div>
@@ -46,7 +56,15 @@ input[type=password]{width:100%;padding:14px;border-radius:12px;border:1px solid
     <input id="gallery" type="file" multiple accept="image/*,application/pdf,text/*,.txt,.md,.json,.csv,.docx,.xls,.xlsx" style="display:none">
     <input id="camera" type="file" accept="image/*" capture="environment" style="display:none">
   </div>
-  <div class="card"><div id="log">待機</div></div>
+
+  <div class="card">
+    <h2>最近上傳</h2>
+    <div class="meta" id="stats">—</div>
+    <input id="q" type="search" placeholder="搜尋：商戶、類型、摘要…">
+    <div id="list" style="margin-top:8px"></div>
+  </div>
+
+  <div class="card"><h2>日誌</h2><div id="log">待機</div></div>
 </div>
 
 <script>
@@ -74,6 +92,9 @@ function log(t){
   d.textContent = d.textContent === '待機' ? t : d.textContent + NL + t;
   d.scrollTop = d.scrollHeight;
 }
+function esc(s){
+  return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
 
 function api(p, opts){
   opts = opts || {};
@@ -92,7 +113,7 @@ function api(p, opts){
 function boot(){
   if (!token) { show('pinbox'); return; }
   api('/api/session', { method: 'POST' }).then(function(r){
-    if (r.s === 200) { show('panel'); say('已登入此裝置 · v6'); takeShared(); }
+    if (r.s === 200) { show('panel'); say('已登入此裝置 · v7'); loadList(); takeShared(); }
     else { localStorage.removeItem('jv_token'); token = ''; show('pinbox'); say('session 失效，請重新輸入 PIN'); }
   });
 }
@@ -105,8 +126,53 @@ function unlock(){
     el('unlockBtn').textContent = '解鎖';
     if (r.s === 200 && r.d.token) {
       token = r.d.token; localStorage.setItem('jv_token', token);
-      el('pinval').value = ''; say('已解鎖'); show('panel'); takeShared();
+      el('pinval').value = ''; say('已解鎖'); show('panel'); loadList(); takeShared();
     } else { say(r.d.error || ('PIN 錯誤 ' + r.s)); el('pinval').value = ''; }
+  });
+}
+
+function loadList(){
+  var q = el('q').value.trim();
+  api('/api/list', { method: 'POST', body: JSON.stringify({ limit: 20, q: q }) }).then(function(r){
+    if (r.s !== 200) { el('list').innerHTML = '<div class="meta">載入失敗：' + esc(r.d.error || r.s) + '</div>'; return; }
+    var st = r.d.stats || {};
+    el('stats').textContent = '本月 ' + (st.month_files || 0) + ' 個檔案 · 分析成本 US$' +
+      (st.month_spend_usd || 0).toFixed(4) + ' / 上限 US$' + (st.monthly_cost_cap_usd || 5);
+    var files = r.d.files || [];
+    if (!files.length) { el('list').innerHTML = '<div class="meta">未有紀錄</div>'; return; }
+    el('list').innerHTML = files.map(function(f){
+      var bits = [];
+      if (f.doc_type) bits.push(f.doc_type);
+      if (f.merchant) bits.push(f.merchant);
+      if (f.amount) bits.push((f.currency || 'HK$') + ' ' + f.amount);
+      if (f.doc_date) bits.push(f.doc_date);
+      var d = (f.created_at || '').slice(0, 16).replace('T', ' ');
+      var warn = f.analysis_error ? '<div class="meta" style="color:#fca5a5">⚠ ' + esc(f.analysis_error) + '</div>' : '';
+      return '<div class="item">' +
+        '<div class="meta">' + esc(d) + ' · ' + esc(bits.join(' · ')) + '</div>' +
+        '<div class="sum">' + esc((f.ai_summary || '').slice(0, 110)) + '</div>' +
+        warn +
+        '<div class="acts">' +
+          '<button class="open" onclick="openFile(\'' + f.id + '\')">開啟</button>' +
+          '<button class="del" onclick="delFile(\'' + f.id + '\',\'' + esc((f.filename || '').replace(/[\\'\\"]/g, '')) + '\')">刪除</button>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+  });
+}
+
+function openFile(id){
+  api('/api/link', { method: 'POST', body: JSON.stringify({ id: id }) }).then(function(r){
+    if (r.s === 200 && r.d.url) window.open(r.d.url, '_blank');
+    else log('開啟失敗：' + (r.d.error || r.s));
+  });
+}
+
+function delFile(id, name){
+  if (!confirm('確定刪除 ' + (name || '') + '？\n檔案會從 Storage 移除，記錄會保留為已刪除。')) return;
+  api('/api/delete', { method: 'POST', body: JSON.stringify({ id: id }) }).then(function(r){
+    if (r.s === 200) { log('✓ 已刪除 ' + (name || id)); loadList(); }
+    else log('刪除失敗：' + (r.d.error || r.s));
   });
 }
 
@@ -222,9 +288,9 @@ async function extractText(f){
 function precheck(f){
   var n = (f.name || '').toLowerCase();
   if (f.type === 'image/heic' || f.type === 'image/heif' || n.slice(-5) === '.heic' || n.slice(-5) === '.heif')
-    return 'HEIC 未支援（分析會失敗）。請關閉相機「高效模式」或先轉 JPEG';
+    return 'HEIC 未支援。請關閉相機「高效模式」或先轉 JPEG';
   if (n.slice(-4) === '.doc')
-    return '舊 .doc 不支援。請另存為 .docx 或匯出 PDF 再上傳';
+    return '舊 .doc 不支援。請另存為 .docx 或匯出 PDF';
   if (f.size > MAXBYTES) return '檔案超過 25MB';
   return null;
 }
@@ -240,7 +306,6 @@ async function uploadOne(f, keep){
   var mime = blob.type || 'application/octet-stream';
 
   var hash = await sha256Hex(blob);
-
   var sig = await api('/api/sign', { method: 'POST', body: JSON.stringify({ filename: nm, mime: mime, size: blob.size, sha256: hash }) });
   if (sig.s !== 200) throw new Error('簽名失敗 ' + (sig.d.error || sig.s));
   if (sig.d.duplicate_of) log('   偵測到重複檔案，將沿用原分析');
@@ -260,7 +325,7 @@ async function uploadOne(f, keep){
     if (!pr.ok) throw new Error('HTTP ' + pr.status);
     done = true;
   } catch (e) {
-    if (blob.size > 1400000) throw new Error('直上失敗（' + e.message + '）且檔案過大無法走 proxy');
+    if (blob.size > 1400000) throw new Error('直上失敗（' + e.message + '）且檔案過大');
   }
 
   var payload = { id: sig.d.id, text: text, sha256: hash };
@@ -272,8 +337,8 @@ async function uploadOne(f, keep){
     if (cr.d && cr.d.analysed === false) log('   ⚠ 頁面分析未成功：' + (cr.d.error || '未知'));
   } else {
     var b64 = await toB64(blob);
-    var r = await api('/api/upload', { method: 'POST', body: JSON.stringify({ filename: nm, mime: mime, data_base64: b64, text: text, sha256: hash }) });
-    if (r.s !== 200) throw new Error('proxy 失敗 ' + (r.d.error || r.s));
+    var r2 = await api('/api/upload', { method: 'POST', body: JSON.stringify({ filename: nm, mime: mime, data_base64: b64, text: text, sha256: hash }) });
+    if (r2.s !== 200) throw new Error('proxy 失敗 ' + (r2.d.error || r2.s));
   }
 
   return { size: blob.size, via: done ? 'direct' : 'proxy', chars: text ? text.length : 0, pages: pages ? pages.length : 0 };
@@ -284,12 +349,12 @@ async function handleFiles(list){
   running = true;
   var keep = el('keepraw').checked;
   var queue = Array.prototype.slice.call(list);
-  var total = queue.length, ok = 0, bad = 0, idx = 0;
-  log('開始 ' + total + ' 個（同時 2 個）');
+  var ok = 0, bad = 0;
+  log('開始 ' + queue.length + ' 個（同時 2 個）');
 
   async function worker(){
-    while (idx < queue.length) {
-      var f = queue[idx++];
+    while (queue.length) {
+      var f = queue.shift();
       log('… ' + f.name);
       try {
         var r = await uploadOne(f, keep);
@@ -308,6 +373,7 @@ async function handleFiles(list){
   log('完成：成功 ' + ok + '，失敗 ' + bad);
   el('retryBtn').classList.toggle('hidden', failed.length === 0);
   running = false;
+  loadList();
 }
 
 function retry(){
@@ -350,6 +416,7 @@ el('unlockBtn').addEventListener('click', unlock);
 el('pickBtn').addEventListener('click', function(){ el('gallery').click(); });
 el('camBtn').addEventListener('click', function(){ el('camera').click(); });
 el('retryBtn').addEventListener('click', retry);
+el('q').addEventListener('change', loadList);
 el('gallery').addEventListener('change', function(e){ if (e.target.files.length) handleFiles(e.target.files); e.target.value = ''; });
 el('camera').addEventListener('change', function(e){ if (e.target.files.length) handleFiles(e.target.files); e.target.value = ''; });
 
