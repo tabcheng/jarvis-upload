@@ -304,7 +304,7 @@ async function uploadOne(f, keep){
   var isImage = f.type && f.type.indexOf('image/') === 0;
   var isPdf = f.type === 'application/pdf' || (f.name || '').toLowerCase().slice(-4) === '.pdf';
   var blob = (keep || !isImage) ? f : await compress(f);
-  var nm = blob.name || f.name;
+  var nm = cleanName(blob.name || f.name);
   var mime = blob.type || 'application/octet-stream';
 
   var hash = await sha256Hex(blob);
@@ -388,6 +388,16 @@ function retry(){
   failed = [];
   el('retryBtn').classList.add('hidden');
   handleFiles(list);
+}
+
+function cleanName(name){
+  var n = String(name || 'file');
+  n = n.replace(/[A-Za-z]{1,2}\d{6}\(?[0-9A]\)?/g, 'ID-••••');
+  n = n.replace(/\d{12,19}/g, function(m){
+    if (/^(19|20)\d{6}/.test(m) && m.length <= 14) return m;
+    return '••••' + m.slice(-4);
+  });
+  return n;
 }
 
 async function takeShared(){
