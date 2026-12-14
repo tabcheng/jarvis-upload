@@ -5,7 +5,6 @@ var token = localStorage.getItem('jv_token') || '';
 var NL = String.fromCharCode(10);
 var running = false;
 var failed = [];
-var ocrWorker = null;
 
 if ('serviceWorker' in navigator) { navigator.serviceWorker.register('sw.js').catch(function(){}); }
 if (window.pdfjsLib) {
@@ -16,16 +15,11 @@ function el(id){ return document.getElementById(id); }
 function show(id){ el('pinbox').classList.add('hidden'); el('panel').classList.add('hidden'); if (id) el(id).classList.remove('hidden'); }
 function say(t){ el('sub').textContent = t; }
 function log(t){ var d = el('log'); d.textContent = d.textContent === '待機' ? t : d.textContent + NL + t; d.scrollTop = d.scrollHeight; }
-function esc(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 
-function cleanName(name){
-  var n = String(name || 'file');
-  n = n.replace(/[A-Za-z]{1,2}\d{6}\(?[0-9A]\)?/g, 'ID-••••');
-  n = n.replace(/\d{12,19}/g, function(m){
-    if (/^(19|20)\d{6}/.test(m) && m.length <= 14) return m;
-    return '••••' + m.slice(-4);
-  });
-  return n;
+function setProgress(text, pct){
+  el('progCard').classList.remove('hidden');
+  el('progText').textContent = text;
+  el('progFill').style.width = (pct == null ? 100 : pct) + '%';
 }
 
 function api(p, opts){
@@ -42,10 +36,17 @@ function api(p, opts){
   }).catch(function(e){ return { s: 0, d: { error: String(e) } }; });
 }
 
+function refreshOcrState(){
+  ocrCached().then(function(c){
+    if (window.__ocrWorker) el('ocrState').textContent = 'OCR：已就緒（已快取）';
+    else el('ocrState').textContent = c ? 'OCR：已快取（無需再下載）' : 'OCR：未載入（首次 OCR 時下載）';
+  });
+}
+
 function boot(){
   if (!token) { show('pinbox'); return; }
   api('/api/session', { method: 'POST' }).then(function(r){
-    if (r.s === 200) { show('panel'); say('已登入此裝置 · v11'); loadList(); loadSessions(); takeShared(); }
+    if (r.s === 200) { show('panel'); say('已登入此裝置 · v12'); loadList(); loadSessions(); refreshOcrState(); takeShared(); }
     else { localStorage.removeItem('jv_token'); token = ''; show('pinbox'); say('session 失效，請重新輸入 PIN'); }
   });
 }
@@ -59,7 +60,7 @@ function unlock(){
     if (r.s === 200 && r.d.token) {
       token = r.d.token; localStorage.setItem('jv_token', token);
       el('pinval').value = ''; say('已解鎖');
-      show('panel'); loadList(); loadSessions(); takeShared();
+      show('panel'); loadList(); loadSessions(); refreshOcrState(); takeShared();
     } else { say(r.d.error || ('PIN 錯誤 ' + r.s)); el('pinval').value = ''; }
   });
 }
@@ -91,8 +92,9 @@ function loadList(){
       if (f.analysis_mode) bits.push(f.analysis_mode);
       var d = (f.created_at || '').slice(0, 16).replace('T', ' ');
       var warn = f.analysis_error ? '<div class="meta" style="color:#fca5a5">⚠ ' + esc(f.analysis_error) + '</div>' : '';
+      var pending = (f.status !== 'analyzed' && !f.analysis_error) ? '<div class="meta" style="color:#fbbf24">⏳ 分析中…</div>' : '';
       return '<div class="item"><div class="meta">' + esc(d) + ' · ' + esc(bits.join(' · ')) + '</div>' +
-        '<div class="sum">' + esc((f.ai_summary || '').slice(0, 110)) + '</div>' + warn +
+        '<div class="sum">' + esc((f.ai_summary || '').slice(0, 110)) + '</div>' + pending + warn +
         '<div class="acts"><button class="open" onclick="openFile(\'' + f.id + '\')">開啟</button>' +
         '<button class="del" onclick="delFile(\'' + f.id + '\')">刪除</button></div></div>';
     }).join('');
@@ -141,170 +143,21 @@ function revokeAll(){
   });
 }
 
-async function getOcrWorker(){
-  if (ocrWorker) return ocrWorker;
-  if (!window.Tesseract) throw new Error('OCR 庫未載入（請檢查網絡）');
-  el('ocrState').textContent = 'OCR：載入中…';
-  ocrWorker = await Tesseract.createWorker(['chi_tra', 'eng'], 1, {
-    workerPath: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.js',
-    corePath: 'https://cdn.jsdelivr.net/npm/tesseract.js-core@5',
-    langPath: 'https://tessdata.projectnaptha.com/4.0.0',
-    logger: function(m){
-      if (m.status === 'loading language traineddata') el('ocrState').textContent = 'OCR：下載語言包 ' + Math.round((m.progress || 0) * 100) + '%';
-    }
-  });
-  el('ocrState').textContent = 'OCR：已就緒（已快取）';
-  return ocrWorker;
-}
-
 async function warmOcr(){
-  try { await getOcrWorker(); log('✓ OCR 語言包已快取'); }
+  try { await getOcrWorker(); log('✓ OCR 語言包已快取'); refreshOcrState(); }
   catch (e) { el('ocrState').textContent = 'OCR：載入失敗'; log('OCR 載入失敗：' + e.message); }
 }
 
-async function sha256Hex(blob){
-  var buf = await blob.arrayBuffer();
-  var d = await crypto.subtle.digest('SHA-256', buf);
-  return Array.prototype.map.call(new Uint8Array(d), function(x){ return x.toString(16).padStart(2, '0'); }).join('');
-}
-
-function compress(f){
-  return new Promise(function(res){
-    if (!f.type || f.type.indexOf('image/') !== 0) return res(f);
-    if (f.type === 'image/gif' || f.type === 'image/svg+xml') return res(f);
-    var url = URL.createObjectURL(f);
-    var img = new Image();
-    img.onload = function(){
-      try {
-        var max = 2048, w = img.naturalWidth, h = img.naturalHeight;
-        var sc = Math.min(1, max / Math.max(w, h));
-        w = Math.round(w * sc); h = Math.round(h * sc);
-        var c = document.createElement('canvas');
-        c.width = w; c.height = h;
-        c.getContext('2d').drawImage(img, 0, 0, w, h);
-        c.toBlob(function(b){
-          URL.revokeObjectURL(url);
-          if (!b) return res(f);
-          var nm = f.name, d = nm.lastIndexOf('.');
-          if (d > 0) nm = nm.slice(0, d);
-          res(new File([b], nm + '.jpg', { type: 'image/jpeg' }));
-        }, 'image/jpeg', 0.82);
-      } catch (e) { URL.revokeObjectURL(url); res(f); }
-    };
-    img.onerror = function(){ URL.revokeObjectURL(url); res(f); };
-    img.src = url;
-  });
-}
-
-function toB64(blob){
-  return new Promise(function(res, rej){
-    var fr = new FileReader();
-    fr.onload = function(){ res(String(fr.result).split(',')[1]); };
-    fr.onerror = function(){ rej(new Error('讀檔失敗')); };
-    fr.readAsDataURL(blob);
-  });
-}
-
-async function pdfText(f){
-  if (!window.pdfjsLib) return null;
-  var buf = await f.arrayBuffer();
-  var doc = await pdfjsLib.getDocument({ data: buf }).promise;
-  var out = '', max = Math.min(doc.numPages, 30);
-  for (var i = 1; i <= max; i++) {
-    var page = await doc.getPage(i);
-    var tc = await page.getTextContent();
-    out += tc.items.map(function(it){ return it.str; }).join(' ') + NL;
-    if (out.length > 180000) break;
+async function waitAnalysis(id){
+  for (var i = 0; i < 20; i++) {
+    await delay(2500);
+    var r = await api('/api/list', { method: 'POST', body: JSON.stringify({ limit: 8 }) });
+    if (r.s === 200 && r.d.files) {
+      var f = r.d.files.filter(function(x){ return x.id === id; })[0];
+      if (f && (f.status === 'analyzed' || f.analysis_error)) return f;
+    }
+    setProgress('AI 分析中…（已等 ' + Math.round((i + 1) * 2.5) + ' 秒）', 100);
   }
-  return out.slice(0, 200000);
-}
-
-async function pdfToCanvases(f, maxPages){
-  var buf = await f.arrayBuffer();
-  var doc = await pdfjsLib.getDocument({ data: buf }).promise;
-  var n = Math.min(doc.numPages, maxPages);
-  var out = [];
-  for (var i = 1; i <= n; i++) {
-    var page = await doc.getPage(i);
-    var vp1 = page.getViewport({ scale: 1 });
-    var scale = Math.min(2.5, 1600 / vp1.width);
-    var vp = page.getViewport({ scale: scale });
-    var canvas = document.createElement('canvas');
-    canvas.width = Math.round(vp.width);
-    canvas.height = Math.round(vp.height);
-    await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
-    out.push(canvas);
-  }
-  return out;
-}
-
-async function ocrCanvases(canvases){
-  var w = await getOcrWorker();
-  var out = '';
-  for (var i = 0; i < canvases.length; i++) {
-    log('   OCR 第 ' + (i + 1) + ' 頁…');
-    var r = await w.recognize(canvases[i]);
-    out += ((r && r.data && r.data.text) || '') + NL;
-    if (out.length > 150000) break;
-  }
-  return out.slice(0, 200000);
-}
-
-async function canvasesToPages(canvases){
-  var out = [];
-  for (var i = 0; i < canvases.length; i++) {
-    var blob = await new Promise(function(r){ canvases[i].toBlob(r, 'image/jpeg', 0.75); });
-    if (!blob) continue;
-    var b64 = await toB64(blob);
-    if (b64.length <= 1100000) out.push({ mime: 'image/jpeg', data_base64: b64 });
-  }
-  return out;
-}
-
-async function sheetText(f){
-  if (!window.XLSX) return null;
-  var buf = await f.arrayBuffer();
-  var wb = XLSX.read(buf, { type: 'array' });
-  var out = '';
-  wb.SheetNames.slice(0, 5).forEach(function(nm){ out += '# Sheet: ' + nm + NL + XLSX.utils.sheet_to_csv(wb.Sheets[nm]) + NL; });
-  return out.slice(0, 200000);
-}
-
-async function docxText(f){
-  if (!window.mammoth) return null;
-  var buf = await f.arrayBuffer();
-  var r = await mammoth.extractRawText({ arrayBuffer: buf });
-  return (r.value || '').slice(0, 200000);
-}
-
-async function extractText(f){
-  var n = (f.name || '').toLowerCase();
-  try {
-    if (n.slice(-5) === '.docx') return await docxText(f);
-    if (n.slice(-5) === '.xlsx' || n.slice(-4) === '.xls' || n.slice(-4) === '.csv' || (f.type && f.type.indexOf('sheet') >= 0)) return await sheetText(f);
-    if ((f.type && f.type.indexOf('text/') === 0) || n.slice(-4) === '.txt' || n.slice(-3) === '.md' || n.slice(-5) === '.json') return (await f.text()).slice(0, 200000);
-  } catch (e) { return null; }
-  return null;
-}
-
-function isHeic(f){
-  var n = (f.name || '').toLowerCase();
-  return f.type === 'image/heic' || f.type === 'image/heif' || n.slice(-5) === '.heic' || n.slice(-5) === '.heif';
-}
-
-async function heicToJpeg(f){
-  if (!window.heic2any) throw new Error('HEIC 轉檔庫未載入');
-  log('   HEIC 轉 JPEG…');
-  var out = await heic2any({ blob: f, toType: 'image/jpeg', quality: 0.85 });
-  var b = Array.isArray(out) ? out[0] : out;
-  var nm = (f.name || 'photo').replace(/\.(heic|heif)$/i, '') + '.jpg';
-  return new File([b], nm, { type: 'image/jpeg' });
-}
-
-function precheck(f){
-  var n = (f.name || '').toLowerCase();
-  if (n.slice(-4) === '.doc') return '舊 .doc 不支援。請另存為 .docx 或匯出 PDF';
-  if (f.size > MAXBYTES) return '檔案超過 25MB';
   return null;
 }
 
@@ -313,15 +166,19 @@ async function uploadOne(f, keep){
   if (bad) throw new Error(bad);
   var cat = el('cat') ? el('cat').value : 'receipt';
 
-  if (isHeic(f)) f = await heicToJpeg(f);
+  setProgress('準備：' + f.name, 0);
+  if (isHeic(f)) { setProgress('HEIC 轉 JPEG…', 5); f = await heicToJpeg(f); }
 
   var isImage = f.type && f.type.indexOf('image/') === 0;
   var isPdf = f.type === 'application/pdf' || (f.name || '').toLowerCase().slice(-4) === '.pdf';
+  if (!isImage) setProgress('壓縮／處理…', 5);
   var blob = (keep || !isImage) ? f : await compress(f);
   var nm = cleanName(blob.name || f.name);
   var mime = blob.type || 'application/octet-stream';
 
+  setProgress('計算校驗…', 10);
   var hash = await sha256Hex(blob);
+
   var sig = await api('/api/sign', { method: 'POST', body: JSON.stringify({ filename: nm, mime: mime, size: blob.size, sha256: hash, declared_type: cat }) });
   if (sig.s !== 200) throw new Error('簽名失敗 ' + (sig.d.error || sig.s));
   if (sig.d.duplicate_of) log('   偵測到重複檔案，將沿用原分析');
@@ -329,9 +186,9 @@ async function uploadOne(f, keep){
   var text = null, pages = null;
   if (cat !== 'sensitive') {
     if (isPdf) {
+      setProgress('讀取 PDF…', 15);
       text = await pdfText(f);
       if (!text || text.trim().length < OCR_MIN_CHARS) {
-        log('   PDF 無足夠文字，先試本地 OCR');
         try {
           var canvases = await pdfToCanvases(f, 3);
           var ocr = await ocrCanvases(canvases);
@@ -341,20 +198,19 @@ async function uploadOne(f, keep){
           log('   OCR 失敗（' + e.message + '），改用頁面圖交 AI');
           try { pages = await canvasesToPages(await pdfToCanvases(f, 3)); } catch (e2) {}
         }
-      } else { log('   已抽文字 ' + text.length + ' 字（PDF 文字層）'); }
+      } else { log('   已抽文字 ' + text.length + ' 字'); }
     } else if (!isImage) {
       text = await extractText(f);
       if (text) log('   已抽文字 ' + text.length + ' 字');
     }
-  } else {
-    log('   敏感類別：只存檔，不抽取文字／不送 AI');
-  }
+  } else { log('   敏感類別：只存檔，不抽取文字／不送 AI'); }
 
-  var done = false;
+  setProgress('上傳中 0%', 20);
+  var done = false, status = 0;
   try {
-    var pr = await fetch(sig.d.uploadUrl, { method: 'PUT', headers: { 'content-type': mime }, body: blob });
-    if (!pr.ok) throw new Error('HTTP ' + pr.status);
-    done = true;
+    status = await putWithProgress(sig.d.uploadUrl, blob, mime, function(pct){ setProgress('上傳中 ' + pct + '%', 20 + pct * 0.7); });
+    if (status >= 200 && status < 300) done = true;
+    else throw new Error('HTTP ' + status);
   } catch (e) {
     if (blob.size > 1400000) throw new Error('直上失敗（' + e.message + '）且檔案過大');
   }
@@ -362,16 +218,33 @@ async function uploadOne(f, keep){
   var payload = { id: sig.d.id, text: text, sha256: hash, declared_type: cat };
   if (pages && pages.length) payload.pages = pages;
 
+  setProgress('登記完成…', 95);
+  var analysed = null;
   if (done) {
     var cr = await api('/api/complete', { method: 'POST', body: JSON.stringify(payload) });
     if (cr.s !== 200) throw new Error('完成登記失敗 ' + (cr.d.error || cr.s));
-    if (cr.d && cr.d.analysed === false) log('   ⚠ 未分析：' + (cr.d.mode === 'sensitive' ? '敏感類別' : (cr.d.error || '未知')));
+    if (cr.d && cr.d.analysed === false) { analysed = cr.d.mode === 'sensitive' ? 'sensitive' : 'error'; }
   } else {
     var b64 = await toB64(blob);
     var r2 = await api('/api/upload', { method: 'POST', body: JSON.stringify({ filename: nm, mime: mime, data_base64: b64, text: text, sha256: hash, declared_type: cat }) });
     if (r2.s !== 200) throw new Error('proxy 失敗 ' + (r2.d.error || r2.s));
   }
 
+  loadList();
+
+  if (analysed === 'sensitive') {
+    setProgress('敏感類別：只存檔（唔送 AI）', 100);
+    return { size: blob.size, via: done ? 'direct' : 'proxy', chars: 0, pages: 0, cat: cat };
+  }
+
+  setProgress('AI 分析中…', 100);
+  var f2 = await waitAnalysis(sig.d.id);
+  if (f2 && f2.status === 'analyzed') log('   ✓ 分析完成：' + (f2.doc_type || '') + (f2.merchant ? ' · ' + f2.merchant : '') + (f2.amount ? ' · ' + f2.currency + ' ' + f2.amount : ''));
+  else if (f2 && f2.analysis_error) log('   ⚠ ' + f2.analysis_error);
+  else log('   ⏳ 分析仍在進行（稍後自動更新）');
+
+  setProgress('完成', 100);
+  loadList();
   return { size: blob.size, via: done ? 'direct' : 'proxy', chars: text ? text.length : 0, pages: pages ? pages.length : 0, cat: cat };
 }
 
