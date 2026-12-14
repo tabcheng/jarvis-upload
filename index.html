@@ -38,12 +38,14 @@ select{width:100%;padding:12px;border-radius:10px;border:1px solid #334155;backg
 .acts button{flex:1;border:0;border-radius:8px;padding:8px;font-size:13px;background:#334155;color:#e2e8f0}
 .acts button.open{background:#0ea5e9;color:#082f49}
 .acts button.del{background:#7f1d1d;color:#fecaca}
+.bar{height:10px;background:#334155;border-radius:5px;overflow:hidden;margin-top:8px}
+.fill{height:100%;width:0;background:#38bdf8;transition:width .2s}
 .hidden{display:none}
 </style>
 </head>
 <body>
 <h1>Jarvis 上傳</h1>
-<div class="sub" id="sub">檔案直入私人 bucket · v11</div>
+<div class="sub" id="sub">檔案直入私人 bucket · v12</div>
 
 <div class="card hidden" id="pinbox">
   <div class="lbl">輸入 PIN</div>
@@ -68,6 +70,11 @@ select{width:100%;padding:12px;border-radius:10px;border:1px solid #334155;backg
     <input id="camera" type="file" accept="image/*" capture="environment" style="display:none">
   </div>
 
+  <div class="card hidden" id="progCard">
+    <div class="meta" id="progText">—</div>
+    <div class="bar"><div class="fill" id="progFill"></div></div>
+  </div>
+
   <div class="card">
     <h2>最近上傳</h2>
     <div class="meta" id="stats">—</div>
@@ -78,7 +85,7 @@ select{width:100%;padding:12px;border-radius:10px;border:1px solid #334155;backg
   <div class="card">
     <h2>OCR 與裝置</h2>
     <button class="btn alt sm" id="warmBtn">預載 OCR 語言包（一次，約 15MB）</button>
-    <div class="meta" id="ocrState">OCR：未載入</div>
+    <div class="meta" id="ocrState">OCR：檢查中…</div>
     <div id="sessions" style="margin-top:10px"></div>
     <button class="btn sm" style="background:#7f1d1d;color:#fecaca;margin-top:8px" id="revokeAll">撤銷所有裝置</button>
   </div>
@@ -93,6 +100,7 @@ select{width:100%;padding:12px;border-radius:10px;border:1px solid #334155;backg
   <div class="card"><h2>日誌</h2><div id="log">待機</div></div>
 </div>
 
+<script src="tools.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
