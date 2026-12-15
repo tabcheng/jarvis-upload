@@ -1,0 +1,43 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static-checks:
+    name: static-checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: JS syntax check
+        run: |
+          for f in app.js ocrfill.js tools.js sw.js; do
+            echo "→ node --check $f"
+            node --check "$f"
+          done
+
+      - name: JSON validity
+        run: |
+          node -e "JSON.parse(require('fs').readFileSync('manifest.json','utf8'));console.log('manifest.json OK')"
+
+      - name: Secret pattern scan
+        run: |
+          if grep -rInE 'ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----' . ; then
+            echo '::error::potential secret committed'
+            exit 1
+          fi
+          echo 'no secret pattern found'
