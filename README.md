@@ -3,8 +3,8 @@
 Jarvis 檔案上傳 PWA：手機揀檔／影相 → 本機 OCR → 上傳 Supabase Storage（private bucket）→ DeepSeek 分類。
 
 ## 連結
-- GitHub Pages：https://tabcheng.github.io/jarvis-upload/
-- Cloudflare Workers：https://jarvis-upload.tab-cheng-12.workers.dev
+- Cloudflare Pages（正式）：https://jarvis-upload.pages.dev
+- GitHub Pages（備用）：https://tabcheng.github.io/jarvis-upload/
 
 ## 文件
 - 規則：`AGENTS.md`
