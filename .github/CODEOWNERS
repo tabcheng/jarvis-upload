@@ -1,0 +1,4 @@
+# CODEOWNERS — 所有檔案由 Sir 擁有
+# 注意：單人帳號唔可以開「Require review from Code Owners」（自己 approve 唔到自己會鎖死）
+# 現時作用：標明 owner；將來加 collaborator 會自動成為 required reviewer
+* @tabcheng
