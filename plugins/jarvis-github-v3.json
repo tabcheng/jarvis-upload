@@ -1,0 +1,520 @@
+{
+    "id": "new_plugin_id_gh_0001",
+    "uuid": "b2222222-0000-4000-8000-000000000001",
+    "title": "Jarvis GitHub",
+    "syncedAt": "2026-12-15T12:00:00.000Z",
+    "createdAt": "2026-12-15T12:00:00.000Z",
+    "deletedAt": null,
+    "userSettings": null,
+    "pluginFunctions": [
+        {
+            "id": "b2222222-2222-4222-8222-222222222201",
+            "code": "async function gh_health(...a){const r=await fetch('https://seyjvjwbefhdkbxhpqsm.supabase.co/functions/v1/github/health',{headers:{'x-api-key':'__GH_KEY__'}});return await r.text();}",
+            "name": "GitHub health",
+            "openaiSpec": {
+                "name": "gh_health",
+                "type": "function",
+                "parameters": {
+                    "type": "object",
+                    "required": [
+                    ],
+                    "properties": {
+                    }
+                },
+                "description": "Check GitHub connection: returns GitHub login (when GITHUB_PAT secret is set), patSet flag and current policy (allowedRepos, defaultBranch)."
+            },
+            "outputType": "respond_to_ai",
+            "implementationType": "javascript"
+        },
+        {
+            "id": "b2222222-2222-4222-8222-222222222202",
+            "code": "async function gh_policy(...a){const r=await fetch('https://seyjvjwbefhdkbxhpqsm.supabase.co/functions/v1/github/policy',{headers:{'x-api-key':'__GH_KEY__'}});return await r.text();}",
+            "name": "GitHub policy",
+            "openaiSpec": {
+                "name": "gh_policy",
+                "type": "function",
+                "parameters": {
+                    "type": "object",
+                    "required": [
+                    ],
+                    "properties": {
+                    }
+                },
+                "description": "Return current GitHub policy: allowedRepos, defaultBranch, allowWorkflowPaths, maxFileChars, maxWriteChars."
+            },
+            "outputType": "respond_to_ai",
+            "implementationType": "javascript"
+        },
+        {
+            "id": "b2222222-2222-4222-8222-222222222203",
+            "code": "async function gh_list_tree(...a){const S=v=>v==null?'':(typeof v==='object'?(Array.isArray(v)?'':(typeof v.value==='string'?v.value:(typeof v.text==='string'?v.text:(typeof v.string==='string'?v.string:'')))):String(v));const N=['repo','ref','path'];const o={};for(const x of a){if(x&&typeof x==='object'&&!Array.isArray(x))Object.assign(o,x);}a.forEach((v,i)=>{if(typeof v==='string'&&o[N[i]]===undefined)o[N[i]]=v;});const u=new URL('https://seyjvjwbefhdkbxhpqsm.supabase.co/functions/v1/github/list-tree');for(const k of N){const v=S(o[k]);if(v)u.searchParams.set(k,v);}const r=await fetch(u.toString(),{headers:{'x-api-key':'__GH_KEY__'}});return await r.text();}",
+            "name": "List tree",
+            "openaiSpec": {
+                "name": "gh_list_tree",
+                "type": "function",
+                "parameters": {
+                    "type": "object",
+                    "required": [
+                        "repo"
+                    ],
+                    "properties": {
+                        "ref": {
+                            "type": "string",
+                            "description": "branch name; default = policy defaultBranch"
+                        },
+                        "path": {
+                            "type": "string",
+                            "description": "optional path prefix filter"
+                        },
+                        "repo": {
+                            "type": "string",
+                            "description": "owner/repo, must be in allowlist"
+                        }
+                    }
+                },
+                "description": "List files/folders of an allowed repo (recursive git tree, up to 500 entries). Optional ref (branch) and path prefix."
+            },
+            "outputType": "respond_to_ai",
+            "implementationType": "javascript"
+        },
+        {
+            "id": "b2222222-2222-4222-8222-222222222204",
+            "code": "async function gh_get_file(...a){const S=v=>v==null?'':(typeof v==='object'?(Array.isArray(v)?'':(typeof v.value==='string'?v.value:(typeof v.text==='string'?v.text:(typeof v.string==='string'?v.string:'')))):String(v));const N=['repo','path','ref'];const o={};for(const x of a){if(x&&typeof x==='object'&&!Array.isArray(x))Object.assign(o,x);}a.forEach((v,i)=>{if(typeof v==='string'&&o[N[i]]===undefined)o[N[i]]=v;});const u=new URL('https://seyjvjwbefhdkbxhpqsm.supabase.co/functions/v1/github/get-file');for(const k of N){const v=S(o[k]);if(v)u.searchParams.set(k,v);}const r=await fetch(u.toString(),{headers:{'x-api-key':'__GH_KEY__'}});return await r.text();}",
+            "name": "Get file",
+            "openaiSpec": {
+                "name": "gh_get_file",
+                "type": "function",
+                "parameters": {
+                    "type": "object",
+                    "required": [
+                        "repo",
+                        "path"
+                    ],
+                    "properties": {
+                        "ref": {
+                            "type": "string",
+                            "description": "branch name; default = defaultBranch"
+                        },
+                        "path": {
+                            "type": "string",
+                            "description": "repo-relative file path"
+                        },
+                        "repo": {
+                            "type": "string",
+                            "description": "owner/repo"
+                        }
+                    }
+                },
+                "description": "Read a file (decoded UTF-8 text, capped at policy maxFileChars; check truncated) or a directory listing from an allowed repo. Returns sha, size, content."
+            },
+            "outputType": "respond_to_ai",
+            "implementationType": "javascript"
+        },
+        {
+            "id": "b2222222-2222-4222-8222-222222222205",
+            "code": "async function gh_search_code(...a){const S=v=>v==null?'':(typeof v==='object'?(Array.isArray(v)?'':(typeof v.value==='string'?v.value:(typeof v.text==='string'?v.text:(typeof v.string==='string'?v.string:'')))):String(v));const N=['repo','q'];const o={};for(const x of a){if(x&&typeof x==='object'&&!Array.isArray(x))Object.assign(o,x);}a.forEach((v,i)=>{if(typeof v==='string'&&o[N[i]]===undefined)o[N[i]]=v;});const u=new URL('https://seyjvjwbefhdkbxhpqsm.supabase.co/functions/v1/github/search-code');for(const k of N){const v=S(o[k]);if(v)u.searchParams.set(k,v);}const r=await fetch(u.toString(),{headers:{'x-api-key':'__GH_KEY__'}});return await r.text();}",
+            "name": "Search code",
+            "openaiSpec": {
+                "name": "gh_search_code",
+                "type": "function",
+                "parameters": {
+                    "type": "object",
+                    "required": [
+                        "repo",
+                        "q"
+                    ],
+                    "properties": {
+                        "q": {
+                            "type": "string",
+                            "description": "search query"
+                        },
+                        "repo": {
+                            "type": "string",
+                            "description": "owner/repo"
+                        }
+                    }
+                },
+                "description": "Search code inside one allowed repo via GitHub code search (max 20 results). Returns path, sha, html_url."
+            },
+            "outputType": "respond_to_ai",
+            "implementationType": "javascript"
+        },
+        {
+            "id": "b2222222-2222-4222-8222-222222222206",
+            "code": "async function gh_create_branch(...a){const N=['repo','branch','from'];const o={};for(const x of a){if(x&&typeof x==='object'&&!Array.isArray(x))Object.assign(o,x);}a.forEach((v,i)=>{if(typeof v==='string'&&o[N[i]]===undefined)o[N[i]]=v;});const b={};for(const k of N){if(o[k]!==undefined&&o[k]!==null&&o[k]!=='')b[k]=o[k];}const r=await fetch('https://seyjvjwbefhdkbxhpqsm.supabase.co/functions/v1/github/create-branch',{method:'POST',headers:{'x-api-key':'__GH_KEY__','Content-Type':'application/json'},body:JSON.stringify(b)});return await r.text();}",
+            "name": "Create branch",
+            "openaiSpec": {
+                "name": "gh_create_branch",
+                "type": "function",
+                "parameters": {
+                    "type": "object",
+                    "required": [
+                        "repo",
+                        "branch"
+                    ],
+                    "properties": {
+                        "from": {
+                            "type": "string",
+                            "description": "source branch; default = defaultBranch"
+                        },
+                        "repo": {
+                            "type": "string",
+                            "description": "owner/repo"
+                        },
+                        "branch": {
+                            "type": "string",
+                            "description": "new branch name"
+                        }
+                    }
+                },
+                "description": "Create a NEW branch from an existing branch (from defaults to the policy defaultBranch). Branch name cannot equal the default branch. Call this before gh_put_file."
+            },
+            "outputType": "respond_to_ai",
+            "implementationType": "javascript"
+        },
+        {
+            "id": "b2222222-2222-4222-8222-222222222207",
+            "code": "async function gh_put_file(...a){const N=['repo','path','branch','content','message'];const o={};for(const x of a){if(x&&typeof x==='object'&&!Array.isArray(x))Object.assign(o,x);}a.forEach((v,i)=>{if(typeof v==='string'&&o[N[i]]===undefined)o[N[i]]=v;});const b={};for(const k of N){if(o[k]!==undefined&&o[k]!==null&&o[k]!=='')b[k]=o[k];}const r=await fetch('https://seyjvjwbefhdkbxhpqsm.supabase.co/functions/v1/github/put-file',{method:'POST',headers:{'x-api-key':'__GH_KEY__','Content-Type':'application/json'},body:JSON.stringify(b)});return await r.text();}",
+            "name": "Put file (commit)",
+            "openaiSpec": {
+                "name": "gh_put_file",
+                "type": "function",
+                "parameters": {
+                    "type": "object",
+                    "required": [
+                        "repo",
+                        "path",
+                        "branch",
+                        "content"
+                    ],
+                    "properties": {
+                        "path": {
+                            "type": "string",
+                            "description": "repo-relative file path"
+                        },
+                        "repo": {
+                            "type": "string",
+                            "description": "owner/repo"
+                        },
+                        "branch": {
+                            "type": "string",
+                            "description": "target branch (not default)"
+                        },
+                        "content": {
+                            "type": "string",
+                            "description": "full new file content (UTF-8 text)"
+                        },
+                        "message": {
+                            "type": "string",
+                            "description": "commit message"
+                        }
+                    }
+                },
+                "description": "Create or update one file on a NON-default branch (commit via GitHub contents API). Blocked on the default branch and on .github/workflows/*. Then call gh_create_pr."
+            },
+            "outputType": "respond_to_ai",
+            "implementationType": "javascript"
+        },
+        {
+            "id": "b2222222-2222-4222-8222-222222222208",
+            "code": "async function gh_create_pr(...a){const N=['repo','head','title','body','base','draft'];const o={};for(const x of a){if(x&&typeof x==='object'&&!Array.isArray(x))Object.assign(o,x);}a.forEach((v,i)=>{if(typeof v==='string'&&o[N[i]]===undefined)o[N[i]]=v;});const b={};for(const k of ['repo','head','title','body','base']){if(o[k]!==undefined&&o[k]!==null&&o[k]!=='')b[k]=o[k];}if(o.draft!==undefined&&o.draft!==null&&o.draft!=='')b.draft=o.draft;const r=await fetch('https://seyjvjwbefhdkbxhpqsm.supabase.co/functions/v1/github/create-pr',{method:'POST',headers:{'x-api-key':'__GH_KEY__','Content-Type':'application/json'},body:JSON.stringify(b)});return await r.text();}",
+            "name": "Create pull request",
+            "openaiSpec": {
+                "name": "gh_create_pr",
+                "type": "function",
+                "parameters": {
+                    "type": "object",
+                    "required": [
+                        "repo",
+                        "head",
+                        "title"
+                    ],
+                    "properties": {
+                        "base": {
+                            "type": "string",
+                            "description": "base branch; default = defaultBranch"
+                        },
+                        "body": {
+                            "type": "string",
+                            "description": "PR description"
+                        },
+                        "head": {
+                            "type": "string",
+                            "description": "head branch"
+                        },
+                        "repo": {
+                            "type": "string",
+                            "description": "owner/repo"
+                        },
+                        "draft": {
+                            "type": "boolean",
+                            "description": "open as draft"
+                        },
+                        "title": {
+                            "type": "string",
+                            "description": "PR title"
+                        }
+                    }
+                },
+                "description": "Open a pull request from head branch into base (base defaults to defaultBranch). Returns number + html_url; Sir reviews and merges manually."
+            },
+            "outputType": "respond_to_ai",
+            "implementationType": "javascript"
+        },
+        {
+            "id": "b2222222-2222-4222-8222-222222222209",
+            "code": "async function gh_list_issues(...a){const S=v=>v==null?'':(typeof v==='object'?(Array.isArray(v)?'':(typeof v.value==='string'?v.value:(typeof v.text==='string'?v.text:(typeof v.string==='string'?v.string:'')))):String(v));const N=['repo','state'];const o={};for(const x of a){if(x&&typeof x==='object'&&!Array.isArray(x))Object.assign(o,x);}a.forEach((v,i)=>{if(typeof v==='string'&&o[N[i]]===undefined)o[N[i]]=v;});const u=new URL('https://seyjvjwbefhdkbxhpqsm.supabase.co/functions/v1/github/list-issues');for(const k of N){const v=S(o[k]);if(v)u.searchParams.set(k,v);}const r=await fetch(u.toString(),{headers:{'x-api-key':'__GH_KEY__'}});return await r.text();}",
+            "name": "List issues",
+            "openaiSpec": {
+                "name": "gh_list_issues",
+                "type": "function",
+                "parameters": {
+                    "type": "object",
+                    "required": [
+                        "repo"
+                    ],
+                    "properties": {
+                        "repo": {
+                            "type": "string",
+                            "description": "owner/repo"
+                        },
+                        "state": {
+                            "enum": [
+                                "open",
+                                "closed",
+                                "all"
+                            ],
+                            "type": "string",
+                            "description": "issue state filter; default open"
+                        }
+                    }
+                },
+                "description": "List issues (pull requests excluded) in an allowed repo, latest 20."
+            },
+            "outputType": "respond_to_ai",
+            "implementationType": "javascript"
+        },
+        {
+            "id": "b2222222-2222-4222-8222-222222222210",
+            "code": "async function gh_create_issue(...a){const N=['repo','title','body','labels'];const o={};for(const x of a){if(x&&typeof x==='object'&&!Array.isArray(x))Object.assign(o,x);}a.forEach((v,i)=>{if(typeof v==='string'&&o[N[i]]===undefined)o[N[i]]=v;});const b={};for(const k of ['repo','title','body']){if(o[k]!==undefined&&o[k]!==null&&o[k]!=='')b[k]=o[k];}if(Array.isArray(o.labels)&&o.labels.length)b.labels=o.labels;const r=await fetch('https://seyjvjwbefhdkbxhpqsm.supabase.co/functions/v1/github/create-issue',{method:'POST',headers:{'x-api-key':'__GH_KEY__','Content-Type':'application/json'},body:JSON.stringify(b)});return await r.text();}",
+            "name": "Create issue",
+            "openaiSpec": {
+                "name": "gh_create_issue",
+                "type": "function",
+                "parameters": {
+                    "type": "object",
+                    "required": [
+                        "repo",
+                        "title"
+                    ],
+                    "properties": {
+                        "body": {
+                            "type": "string",
+                            "description": "issue body (markdown)"
+                        },
+                        "repo": {
+                            "type": "string",
+                            "description": "owner/repo"
+                        },
+                        "title": {
+                            "type": "string",
+                            "description": "issue title"
+                        },
+                        "labels": {
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            },
+                            "description": "label names"
+                        }
+                    }
+                },
+                "description": "Create an issue in an allowed repo. Returns number and html_url."
+            },
+            "outputType": "respond_to_ai",
+            "implementationType": "javascript"
+        },
+        {
+            "id": "b2222222-2222-4222-8222-222222222211",
+            "code": "async function gh_list_runs(...a){const S=v=>v==null?'':(typeof v==='object'?(Array.isArray(v)?'':(typeof v.value==='string'?v.value:(typeof v.text==='string'?v.text:(typeof v.string==='string'?v.string:'')))):String(v));const N=['repo','branch'];const o={};for(const x of a){if(x&&typeof x==='object'&&!Array.isArray(x))Object.assign(o,x);}a.forEach((v,i)=>{if(typeof v==='string'&&o[N[i]]===undefined)o[N[i]]=v;});const u=new URL('https://seyjvjwbefhdkbxhpqsm.supabase.co/functions/v1/github/list-runs');for(const k of N){const v=S(o[k]);if(v)u.searchParams.set(k,v);}const r=await fetch(u.toString(),{headers:{'x-api-key':'__GH_KEY__'}});return await r.text();}",
+            "name": "List workflow runs",
+            "openaiSpec": {
+                "name": "gh_list_runs",
+                "type": "function",
+                "parameters": {
+                    "type": "object",
+                    "required": [
+                        "repo"
+                    ],
+                    "properties": {
+                        "repo": {
+                            "type": "string",
+                            "description": "owner/repo"
+                        },
+                        "branch": {
+                            "type": "string",
+                            "description": "optional branch filter"
+                        }
+                    }
+                },
+                "description": "List recent GitHub Actions workflow runs (latest 10) for an allowed repo, optionally filtered by branch."
+            },
+            "outputType": "respond_to_ai",
+            "implementationType": "javascript"
+        },
+        {
+            "id": "b2222222-2222-4222-8222-222222222212",
+            "code": "async function gh_workflow_dispatch(...a){const N=['repo','workflow_id','ref','inputs'];const o={};for(const x of a){if(x&&typeof x==='object'&&!Array.isArray(x))Object.assign(o,x);}a.forEach((v,i)=>{if(typeof v==='string'&&o[N[i]]===undefined)o[N[i]]=v;});const b={};for(const k of ['repo','workflow_id','ref']){if(o[k]!==undefined&&o[k]!==null&&o[k]!=='')b[k]=o[k];}if(o.inputs&&typeof o.inputs==='object'&&!Array.isArray(o.inputs))b.inputs=o.inputs;const r=await fetch('https://seyjvjwbefhdkbxhpqsm.supabase.co/functions/v1/github/workflow-dispatch',{method:'POST',headers:{'x-api-key':'__GH_KEY__','Content-Type':'application/json'},body:JSON.stringify(b)});return await r.text();}",
+            "name": "Dispatch workflow",
+            "openaiSpec": {
+                "name": "gh_workflow_dispatch",
+                "type": "function",
+                "parameters": {
+                    "type": "object",
+                    "required": [
+                        "repo",
+                        "workflow_id"
+                    ],
+                    "properties": {
+                        "ref": {
+                            "type": "string",
+                            "description": "git ref; default = defaultBranch"
+                        },
+                        "repo": {
+                            "type": "string",
+                            "description": "owner/repo"
+                        },
+                        "inputs": {
+                            "type": "object",
+                            "description": "workflow inputs object"
+                        },
+                        "workflow_id": {
+                            "type": "string",
+                            "description": "workflow file name (e.g. deploy.yml) or numeric id"
+                        }
+                    }
+                },
+                "description": "Trigger a GitHub Actions workflow that has workflow_dispatch enabled. ref defaults to defaultBranch; inputs optional object. Requires PAT Actions: Read and write."
+            },
+            "outputType": "respond_to_ai",
+            "implementationType": "javascript"
+        },
+        {
+            "id": "b2222222-2222-4222-8222-222222222213",
+            "code": "async function gh_search_text(...a){const S=v=>v==null?'':(typeof v==='object'?(Array.isArray(v)?'':(typeof v.value==='string'?v.value:(typeof v.text==='string'?v.text:(typeof v.string==='string'?v.string:'')))):String(v));const N=['repo','q','ref','path','regex','caseSensitive','maxMatches','maxFiles'];const o={};for(const x of a){if(x&&typeof x==='object'&&!Array.isArray(x))Object.assign(o,x);}a.forEach((v,i)=>{if(typeof v==='string'&&o[N[i]]===undefined)o[N[i]]=v;});const u=new URL('https://seyjvjwbefhdkbxhpqsm.supabase.co/functions/v1/github/search-text');for(const k of N){const v=o[k]==null?'':(typeof o[k]==='boolean'?String(o[k]):S(o[k]));if(v!=='')u.searchParams.set(k,v);}const r=await fetch(u.toString(),{headers:{'x-api-key':'__GH_KEY__'}});return await r.text();}",
+            "name": "Search text (grep)",
+            "openaiSpec": {
+                "name": "gh_search_text",
+                "type": "function",
+                "parameters": {
+                    "type": "object",
+                    "required": [
+                        "repo",
+                        "q"
+                    ],
+                    "properties": {
+                        "q": {
+                            "type": "string",
+                            "description": "literal substring (or regex when regex=true)"
+                        },
+                        "ref": {
+                            "type": "string",
+                            "description": "branch name; default = defaultBranch"
+                        },
+                        "path": {
+                            "type": "string",
+                            "description": "optional path prefix filter"
+                        },
+                        "repo": {
+                            "type": "string",
+                            "description": "owner/repo"
+                        },
+                        "regex": {
+                            "type": "boolean",
+                            "description": "treat q as regex; default false"
+                        },
+                        "maxFiles": {
+                            "type": "number",
+                            "description": "max files scanned; default 40, cap 60"
+                        },
+                        "maxMatches": {
+                            "type": "number",
+                            "description": "max matches returned; default 50, cap 200"
+                        },
+                        "caseSensitive": {
+                            "type": "boolean",
+                            "description": "default false (case-insensitive)"
+                        }
+                    }
+                },
+                "description": "Server-side grep across an allowed repo (fallback when GitHub code search index returns 0). Fetches text blobs and matches each line; returns path, line number and up to 240-char excerpt. Caps: maxFiles<=60, maxMatches<=200. regex=false by default (literal substring, case-insensitive)."
+            },
+            "outputType": "respond_to_ai",
+            "implementationType": "javascript"
+        },
+        {
+            "id": "b2222222-2222-4222-8222-222222222214",
+            "code": "async function gh_list_jobs(...a){const S=v=>v==null?'':(typeof v==='object'?(Array.isArray(v)?'':(typeof v.value==='string'?v.value:(typeof v.text==='string'?v.text:(typeof v.string==='string'?v.string:'')))):String(v));const N=['repo','run_id'];const o={};for(const x of a){if(x&&typeof x==='object'&&!Array.isArray(x))Object.assign(o,x);}a.forEach((v,i)=>{if(typeof v==='string'&&o[N[i]]===undefined)o[N[i]]=v;});const u=new URL('https://seyjvjwbefhdkbxhpqsm.supabase.co/functions/v1/github/list-jobs');for(const k of N){const v=S(o[k]);if(v)u.searchParams.set(k,v);}const r=await fetch(u.toString(),{headers:{'x-api-key':'__GH_KEY__'}});return await r.text();}",
+            "name": "List workflow run jobs",
+            "openaiSpec": {
+                "name": "gh_list_jobs",
+                "type": "function",
+                "parameters": {
+                    "type": "object",
+                    "required": [
+                        "repo",
+                        "run_id"
+                    ],
+                    "properties": {
+                        "repo": {
+                            "type": "string",
+                            "description": "owner/repo"
+                        },
+                        "run_id": {
+                            "type": "string",
+                            "description": "workflow run id (numeric, from gh_list_runs)"
+                        }
+                    }
+                },
+                "description": "List jobs and their steps for a workflow run (name, status, conclusion, per-step conclusion). Use after gh_list_runs shows a failure to see which job/step failed."
+            },
+            "outputType": "respond_to_ai",
+            "implementationType": "javascript"
+        },
+        {
+            "id": "b2222222-2222-4222-8222-222222222215",
+            "code": "async function gh_job_log(...a){const S=v=>v==null?'':(typeof v==='object'?(Array.isArray(v)?'':(typeof v.value==='string'?v.value:(typeof v.text==='string'?v.text:(typeof v.string==='string'?v.string:'')))):String(v));const N=['repo','job_id','maxChars'];const o={};for(const x of a){if(x&&typeof x==='object'&&!Array.isArray(x))Object.assign(o,x);}a.forEach((v,i)=>{if(typeof v==='string'&&o[N[i]]===undefined)o[N[i]]=v;});const u=new URL('https://seyjvjwbefhdkbxhpqsm.supabase.co/functions/v1/github/job-log');for(const k of N){const v=S(o[k]);if(v)u.searchParams.set(k,v);}const r=await fetch(u.toString(),{headers:{'x-api-key':'__GH_KEY__'}});return await r.text();}",
+            "name": "Workflow job log",
+            "openaiSpec": {
+                "name": "gh_job_log",
+                "type": "function",
+                "parameters": {
+                    "type": "object",
+                    "required": [
+                        "repo",
+                        "job_id"
+                    ],
+                    "properties": {
+                        "repo": {
+                            "type": "string",
+                            "description": "owner/repo"
+                        },
+                        "job_id": {
+                            "type": "string",
+                            "description": "job id (numeric, from gh_list_jobs)"
+                        },
+                        "maxChars": {
+                            "type": "number",
+                            "description": "tail length; default 20000, cap 60000"
+                        }
+                    }
+                },
+                "description": "Download the plain-text log tail for a workflow job (last maxChars characters, default 20000)."
+            },
+            "outputType": "respond_to_ai",
+            "implementationType": "javascript"
+        }
+    ],
+    "overviewMarkdown": "Jarvis GitHub plugin v1 → Supabase Edge Function github v1.\n\nRules enforced server-side:\n- Only repos in config.github_policy.allowedRepos\n- Direct writes to the default branch are BLOCKED (create branch → put-file → create-pr)\n- .github/workflows/* writes blocked\n- Every write is logged in audit_log\n\nSetup: replace __GH_KEY__ with github_credentials.api_key (row id=1).",
+    "authenticationType": "manual"
+}
