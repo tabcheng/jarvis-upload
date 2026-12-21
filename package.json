@@ -1,0 +1,12 @@
+{
+  "name": "jarvis-upload",
+  "private": true,
+  "description": "Jarvis upload PWA. Production = plain static files (no build). package.json is dev tooling only (Playwright visual tests).",
+  "scripts": {
+    "test:visual": "playwright test",
+    "test:visual:update": "playwright test --update-snapshots"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.1"
+  }
+}

@@ -1,0 +1,59 @@
+# 複製呢個檔內容 → repo 嘅 .github/workflows/visual.yml
+# （Jarvis 寫唔到 .github/workflows/*，要 Sir 手動貼）
+name: visual
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      update_baseline:
+        description: "重出 baseline 截圖並 commit 返呢個 branch"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write   # 只係 workflow_dispatch + update_baseline 先會用嚟 commit baseline
+
+concurrency:
+  group: visual-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  visual:
+    name: visual-regression
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dev deps
+        run: npm install --no-audit --no-fund
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run visual tests
+        run: npx playwright test ${{ inputs.update_baseline && '--update-snapshots' || '' }}
+
+      - name: Commit updated baselines (dispatch only)
+        if: ${{ inputs.update_baseline }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add tests/visual.spec.ts-snapshots
+          git commit -m "chore(visual): update Playwright baselines" || echo "no change"
+          git push
+
+      - name: Upload report + screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-visual
+          path: |
+            playwright-report/
+            test-results/
+            tests/visual.spec.ts-snapshots/
+          retention-days: 14

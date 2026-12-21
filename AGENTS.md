@@ -1,10 +1,10 @@
 # AGENTS.md — jarvis-upload
 
 > AI coding agent 規則。只放**命令**同 **NEVER / ALWAYS**；細節見 `docs/`。
-> last_reviewed: 2026-12-16 · owner: Sir · 起草: Jarvis
+> last_reviewed: 2026-12-21 · owner: Sir · 起草: Jarvis
 
 ## 專案係咩
-靜態 PWA（**無 build、無 npm**）。手機開 → PIN 解鎖 → 揀檔 → 上傳 Supabase Storage（private bucket `jarvis-files`）→ DeepSeek 分類。
+靜態 PWA（**無 build**；`package.json` 只係 devDependency 用嚟跑 Playwright 測試，production 唔使 npm）。手機開 → PIN 解鎖 → 揀檔 → 上傳 Supabase Storage（private bucket `jarvis-files`）→ DeepSeek 分類。
 部署：GitHub Pages `https://tabcheng.github.io/jarvis-upload/`
 檔案：`index.html` `app.js` `ocrfill.js` `tools.js` `sw.js` `manifest.json` `icon.svg`
 
@@ -13,7 +13,7 @@
 |---|---|
 | Build | 無（純靜態） |
 | 本地預覽 | `python3 -m http.server 8080` |
-| Test | 未有自動測試 |
+| Test | `npm install` → `npm run test:visual`（Playwright 截圖／visual regression；CI job `visual-regression`） |
 | Lint | 未有 lint |
 
 ## NEVER
